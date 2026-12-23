@@ -503,15 +503,17 @@ test('thư xác nhận có địa điểm', () => {
   assert.ok(mails[0].body.includes('Địa điểm: 44 Triều Khúc'));
 });
 
-test('nút chọn lịch: sinh chuỗi và đọc lại, chuỗi lạ trả null', () => {
+test('lịch nhiều buổi: sinh, tách, nối, không trùng, giữ mục gõ tay cũ', () => {
   const html = fs.readFileSync(path.join(dir, '..', 'apps-script', 'Index.html'), 'utf8');
   const ctx = vm.createContext({});
   vm.runInContext(html.split('/* schedule:start */')[1].split('/* schedule:end */')[0], ctx);
   assert.equal(ctx.buildSchedule(['Tối'], ['Chủ nhật', 'Thứ 7']), 'Tối Thứ 7, Chủ nhật');
   assert.equal(ctx.buildSchedule(['Tối', 'Chiều'], ['Thứ 4']), 'Chiều, tối Thứ 4');
-  for (const text of ['', 'Tối', 'Thứ 2', 'Chiều, tối Thứ 4', 'Tối Thứ 7, Chủ nhật']) {
-    const p = ctx.parseSchedule(text);
-    assert.equal(ctx.buildSchedule(p.sessions, p.days), text);
-  }
-  for (const text of ['Thứ Bảy 09:00, 16/01', 'Tối thứ Ba và thứ Năm', 'Tối Chủ nhật, Thứ 7', 'Tối ']) assert.equal(ctx.parseSchedule(text), null, text);
+  let items = ctx.addSchedule(ctx.splitSchedule(''), { sessions: ['Tối'], days: ['Thứ 2'] });
+  items = ctx.addSchedule(items, { sessions: ['Chiều'], days: ['Thứ 3'] });
+  assert.equal(items.join('; '), 'Tối Thứ 2; Chiều Thứ 3');
+  assert.equal(ctx.addSchedule(items, { sessions: ['Tối'], days: ['Thứ 2'] }).join('; '), 'Tối Thứ 2; Chiều Thứ 3');
+  for (const pick of [{ sessions: ['Tối'], days: [] }, { sessions: [], days: ['Thứ 2'] }]) assert.equal(ctx.addSchedule(items, pick).length, 2);
+  for (const text of ['', 'Thứ Bảy 09:00, 16/01', 'Tối thứ Ba;thứ Năm', 'Tối Thứ 2; khai giảng 16/01']) assert.equal(ctx.splitSchedule(text).join('; '), text);
+  assert.equal(ctx.splitSchedule('Tối Thứ 2; khai giảng 16/01').length, 2);
 });
