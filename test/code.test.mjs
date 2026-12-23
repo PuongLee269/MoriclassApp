@@ -71,7 +71,7 @@ function load({ sheetState, email = OWNER, props, lockFails = false, mutateOnWri
       flush() {},
     },
     MailApp: { sendEmail(m) { if (mailFails) throw new Error('quota'); mails.push({ ...m }); if (onSend) onSend(); } },
-    HtmlService: { createHtmlOutput: (h) => ({ html: h }), createHtmlOutputFromFile: (f) => ({ file: f, setTitle() { return this; }, addMetaTag() { return this; } }) },
+    HtmlService: { createHtmlOutput: (h) => ({ html: h }), createHtmlOutputFromFile: (f) => ({ file: f, setTitle() { return this; }, setFaviconUrl() { return this; }, addMetaTag() { return this; } }) },
     Utilities: {
       formatDate(d, tz, fmt) {
         const p = new Date(d.getTime() + 7 * 3600000).toISOString();

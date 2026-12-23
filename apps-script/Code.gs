@@ -46,6 +46,9 @@ function doGet() {
   }
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle('MORI Admin')
+    .setFaviconUrl('https://moriclass.com/assets/mori-admin-icon.png')
+    .addMetaTag('mobile-web-app-capable', 'yes')
+    .addMetaTag('apple-mobile-web-app-capable', 'yes')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
