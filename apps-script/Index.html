@@ -415,15 +415,15 @@ function overview() {
 function workshopsView() {
   var busy = S.saving ? ' disabled' : '';
   var cards = S.workshops.map(function (w) {
-    var n = real().filter(function (r) { return r.workshop === w.code && r.status === 'confirmed'; }).length;
+    var n = real().filter(function (r) { return r.workshop === w.code && (r.status === 'confirmed' || (r.intent === 'register' && r.paidClaimedAt && r.status !== 'cancelled')); }).length;
     var cap = Number(w.capacity) || 0, link = LINK_BASE + encodeURIComponent(w.code);
     return '<section class="card ws"><div><h2>' + esc(w.title || w.code) + '</h2><div class="tags"><span class="mono mute">' + esc(w.code) + '</span><span class="pill ' + (w.open ? 'ok">Đang mở' : 'off">Tạm đóng') + '</span></div></div>' +
       '<div class="sw"><label>Mở đăng ký<input type="checkbox" role="switch" data-wsopen="' + esc(w.code) + '"' + (w.open ? ' checked' : '') + busy + '></label></div>' +
-      '<dl class="kv"><dt>Lịch</dt><dd>' + esc(w.schedule || 'Chưa có') + '</dd><dt>Địa điểm</dt><dd>' + esc(w.location || 'Chưa có') + '</dd><dt>Giá</dt><dd>' + esc(money(w.price) || 'Chưa có') + '</dd><dt>Đã xác nhận</dt><dd>' + n + (cap ? ' / ' + cap + ' chỗ<div class="bar"><i style="width:' + Math.min(100, Math.round(n / cap * 100)) + '%"></i></div>' : w.capacity === '' ? ' (không giới hạn)' : ' / 0 chỗ') + '</dd>' +
+      '<dl class="kv"><dt>Lịch</dt><dd>' + esc(w.schedule || 'Chưa có') + '</dd><dt>Địa điểm</dt><dd>' + esc(w.location || 'Chưa có') + '</dd><dt>Giá</dt><dd>' + esc(money(w.price) || 'Chưa có') + '</dd><dt>Đã giữ chỗ</dt><dd>' + n + (cap ? ' / ' + cap + ' chỗ<div class="bar"><i style="width:' + Math.min(100, Math.round(n / cap * 100)) + '%"></i></div>' : w.capacity === '' ? ' (không giới hạn)' : ' / 0 chỗ') + '</dd>' +
       (w.description ? '<dt>Mô tả</dt><dd style="white-space:pre-line">' + esc(w.description) + '</dd>' : '') + '<dt>Link đăng ký</dt><dd class="mono">' + esc(link) + '</dd></dl>' +
       '<div class="acts"><button class="btn sm pri" data-copy="' + esc(link) + '">Chép link</button><button class="btn sm" data-wsedit="' + esc(w.code) + '">Sửa</button><button class="btn sm" data-ws="' + esc(w.code) + '">Xem đăng ký</button></div></section>';
   }).join('');
-  return head('Workshop', 'Thêm, sửa và mở đăng ký ngay tại đây. Số đã xác nhận không tính dòng kiểm tra.', '<button class="btn" data-reload>Làm mới</button><button class="btn pri" data-wsnew>Thêm workshop</button>') +
+  return head('Workshop', 'Thêm, sửa và mở đăng ký ngay tại đây. Chỗ đã giữ gồm khách đã xác nhận hoặc đã gửi bill; không tính dòng kiểm tra.', '<button class="btn" data-reload>Làm mới</button><button class="btn pri" data-wsnew>Thêm workshop</button>') +
     (cards ? '<div class="grid ws-grid">' + cards + '</div>' : loadingOrEmpty() || '<div class="card"><div class="state"><b>Chưa có workshop nào</b>Bấm “Thêm workshop” để tạo.</div></div>') +
     bankCard();
 }
