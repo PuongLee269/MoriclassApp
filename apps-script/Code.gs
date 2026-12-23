@@ -5,7 +5,8 @@
  *   OWNER_EMAIL     email tài khoản chủ lớp, duy nhất được đọc và ghi
  * Không có API công khai. Mọi hàm đọc và ghi đều kiểm tra chủ lớp ở phía máy chủ.
  * App chỉ ghi cột I đến M của một dòng, xác định theo id. Không đụng cột A đến H và N đến P.
- * Cột N đến P của DangKy và tab Workshop chỉ đọc, thiếu vẫn chạy.
+ * Cột N đến P của DangKy chỉ đọc, thiếu vẫn chạy.
+ * Tab Workshop (A đến G) và CaiDat (tài khoản nhận tiền) do chủ lớp sửa ngay trong app; không có xóa.
  * Thư xác nhận chỉ gửi khi chủ lớp bấm nút, tới email đọc từ Trang tính.
  */
 var HEADERS = ['id', 'createdAt', 'name', 'phone', 'email', 'workshop', 'preferredContact', 'message', 'status', 'note', 'contactLog', 'confirmedAt', 'updatedAt'];
@@ -14,6 +15,13 @@ var SHEET_NAME = 'DangKy';
 var WORKSHOP_SHEET_NAME = 'Workshop';
 var WORKSHOP_HEADERS = ['code', 'title', 'schedule', 'price', 'capacity', 'open', 'description'];
 var WORKSHOP_CODE_PATTERN = /^[A-Za-z0-9_-]{1,20}$/;
+var RESERVED_CODE = 'f2'; // form F2 cũ
+var TITLE_MAX = 200;
+var DESCRIPTION_MAX = 2000;
+var BANK_SHEET_NAME = 'CaiDat';
+var BANK_KEYS = { name: 'bank_name', account: 'bank_account', holder: 'bank_holder' };
+var BANK_ACCOUNT_PATTERN = /^[0-9A-Za-z .-]{1,34}$/;
+var BANK_TEXT_MAX = 100;
 var EMAIL_PATTERN = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/; // đúng một địa chỉ
 var SENT_MARK = 'Đã gửi thư xác nhận';
 var SENT_PATTERN = /^(\d{4}-\d\d-\d\d \d\d:\d\d \| )?Đã gửi thư xác nhận/m;
@@ -48,7 +56,7 @@ function apiLoad() {
   try {
     var book = openBook_();
     var sheet = openSheet_(book);
-    return { ok: true, data: { rows: readAllRows_(sheet), workshops: readWorkshops_(book), user: user.email, loadedAt: nowIso_(), sheetName: SHEET_NAME } };
+    return { ok: true, data: { rows: readAllRows_(sheet), workshops: readWorkshops_(book), bank: readBank_(book), user: user.email, loadedAt: nowIso_(), sheetName: SHEET_NAME } };
   } catch (err) {
     return failFrom_(err, 'apiLoad');
   }
@@ -151,6 +159,202 @@ function apiSendConfirmation(payload) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * Thêm hoặc sửa một workshop. Không có xóa, không đổi mã.
+ * payload: { mode: 'create'|'update', code, title, schedule, price, capacity, open, description, expectedVersion? }
+ * expectedVersion là bản trình duyệt đã đọc; khác bản hiện tại thì báo xung đột, không ghi.
+ */
+function apiSaveWorkshop(payload) {
+  var user = currentUser_();
+  if (!user.allowed) return fail_('forbidden');
+  var req = validateWorkshop_(payload);
+  if (!req) return fail_('invalid');
+  if (req.open && !req.title) return fail_('need_title');
+  if (req.mode === 'create' && req.code.toLowerCase() === RESERVED_CODE) return fail_('code_reserved');
+
+  return locked_('apiSaveWorkshop', function () {
+    var book = openBook_();
+    var sheet = openWorkshopSheet_(book);
+    var last = sheet.getLastRow();
+    var codes = last < 2 ? [] : sheet.getRange(2, 1, last - 1, 1).getDisplayValues().map(function (r) { return String(r[0]).trim(); });
+    var values = [req.code, req.title, req.schedule, req.price, req.capacity, req.open ? 'yes' : 'no', req.description];
+
+    if (req.mode === 'create') {
+      var taken = codes.some(function (c) { return c.toLowerCase() === req.code.toLowerCase(); });
+      if (taken) return fail_('code_taken');
+      if (!writeText_(sheet, last + 1, 1, values)) return fail_('verify_failed');
+      return { ok: true, workshops: readWorkshops_(book) };
+    }
+
+    var index = codes.indexOf(req.code);
+    if (index < 0) return fail_('ws_not_found');
+    if (codes.lastIndexOf(req.code) !== index) return fail_('ws_duplicate');
+    var current = readWorkshops_(book).filter(function (w) { return w.code === req.code; })[0];
+    if (!current) return fail_('ws_not_found');
+    if (current.version !== req.expectedVersion) return { ok: false, error: 'ws_conflict', workshops: readWorkshops_(book) };
+
+    // Chỉ ghi ô thật sự đổi: ô app không hiểu (ví dụ giá ghi bằng chữ) được giữ nguyên.
+    var changed = 0;
+    for (var i = 1; i < WORKSHOP_HEADERS.length; i++) {
+      var key = WORKSHOP_HEADERS[i];
+      var same = key === 'open' ? req.open === current.open : values[i] === current[key];
+      if (same) continue;
+      if (!writeText_(sheet, index + 2, i + 1, [values[i]])) return fail_('verify_failed');
+      changed++;
+    }
+    return { ok: true, unchanged: !changed, workshops: readWorkshops_(book) };
+  });
+}
+
+/**
+ * Lưu tài khoản nhận tiền vào tab CaiDat (cột A khóa, cột B giá trị).
+ * payload: { name, account, holder, expected: { name, account, holder } }
+ */
+function apiSaveBank(payload) {
+  var user = currentUser_();
+  if (!user.allowed) return fail_('forbidden');
+  var req = validateBank_(payload);
+  if (!req) return fail_('invalid');
+
+  return locked_('apiSaveBank', function () {
+    var book = openBook_();
+    var sheet = book.getSheetByName(BANK_SHEET_NAME) || book.insertSheet(BANK_SHEET_NAME);
+    var found = findBankRows_(sheet);
+    var current = readBank_(book);
+    var fields = Object.keys(BANK_KEYS);
+    if (fields.some(function (f) { return current[f] !== req.expected[f]; })) return { ok: false, error: 'bank_conflict', bank: current };
+
+    for (var i = 0; i < fields.length; i++) {
+      var key = BANK_KEYS[fields[i]];
+      var row = found[key];
+      if (!row) {
+        row = sheet.getLastRow() + 1;
+        if (!writeText_(sheet, row, 1, [key])) return fail_('verify_failed');
+      }
+      if (!writeText_(sheet, row, 2, [req[fields[i]]])) return fail_('verify_failed');
+    }
+    return { ok: true, bank: readBank_(book) };
+  });
+}
+
+function locked_(where, work) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(LOCK_WAIT_MS);
+  } catch (_) {
+    return fail_('busy');
+  }
+  try {
+    return work();
+  } catch (err) {
+    return failFrom_(err, where);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Ghi các ô liền nhau dạng văn bản thuần, đọc lại xác nhận đúng giá trị và không ô nào thành công thức. */
+function writeText_(sheet, rowNumber, column, values) {
+  var target = sheet.getRange(rowNumber, column, 1, values.length);
+  target.setNumberFormat('@');
+  target.setValues([values.map(function (value) {
+    return /^[=']/.test(value) ? "'" + value : value;
+  })]);
+  SpreadsheetApp.flush();
+  var shown = target.getDisplayValues()[0];
+  var formulas = target.getFormulas()[0];
+  var ok = values.every(function (value, i) { return shown[i] === value && !formulas[i]; });
+  if (!ok) console.error('write verification failed');
+  return ok;
+}
+
+/** Mở tab Workshop để ghi: tạo tab hoặc tiêu đề còn thiếu, dừng nếu tiêu đề lạ. */
+function openWorkshopSheet_(book) {
+  var sheet = book.getSheetByName(WORKSHOP_SHEET_NAME) || book.insertSheet(WORKSHOP_SHEET_NAME);
+  var last = sheet.getLastRow();
+  var cells = last ? sheet.getRange(1, 1, last, WORKSHOP_HEADERS.length).getDisplayValues() : [];
+  var missing = [];
+  WORKSHOP_HEADERS.forEach(function (header, i) {
+    var found = cells.length ? String(cells[0][i]).trim() : '';
+    if (found === header) return;
+    var empty = cells.every(function (row) { return String(row[i]).trim() === ''; });
+    if (found || !empty) throw coded_('ws_schema');
+    missing.push(i);
+  });
+  missing.forEach(function (i) {
+    if (!writeText_(sheet, 1, i + 1, [WORKSHOP_HEADERS[i]])) throw coded_('ws_schema');
+  });
+  return sheet;
+}
+
+/** Số dòng của từng khóa ngân hàng trong CaiDat. Khóa lặp lại: dừng, vì không rõ website đọc dòng nào. */
+function findBankRows_(sheet) {
+  var last = sheet.getLastRow();
+  var found = {};
+  if (!last) return found;
+  var keys = Object.keys(BANK_KEYS).map(function (f) { return BANK_KEYS[f]; });
+  sheet.getRange(1, 1, last, 1).getDisplayValues().forEach(function (row, i) {
+    var key = String(row[0]).trim();
+    if (keys.indexOf(key) < 0) return;
+    if (found[key]) throw coded_('bank_schema');
+    found[key] = i + 1;
+  });
+  return found;
+}
+
+function readBank_(book) {
+  var bank = { name: '', account: '', holder: '' };
+  try {
+    var sheet = book.getSheetByName(BANK_SHEET_NAME);
+    if (!sheet || !sheet.getLastRow()) return bank;
+    var shown = sheet.getRange(1, 1, sheet.getLastRow(), 2).getDisplayValues();
+    shown.forEach(function (row) {
+      Object.keys(BANK_KEYS).forEach(function (f) {
+        if (String(row[0]).trim() === BANK_KEYS[f]) bank[f] = String(row[1]).trim();
+      });
+    });
+  } catch (err) {
+    console.error('readBank failed: ' + (err && err.message ? err.message : 'unknown'));
+  }
+  return bank;
+}
+
+function validateWorkshop_(p) {
+  if (!p || typeof p !== 'object') return null;
+  if (p.mode !== 'create' && p.mode !== 'update') return null;
+  if (typeof p.code !== 'string' || !WORKSHOP_CODE_PATTERN.test(p.code)) return null;
+  if (typeof p.open !== 'boolean') return null;
+  var req = { mode: p.mode, code: p.code, open: p.open };
+  var limits = { title: TITLE_MAX, schedule: TITLE_MAX, description: DESCRIPTION_MAX };
+  var names = Object.keys(limits);
+  for (var i = 0; i < names.length; i++) {
+    var text = cleanText_(p[names[i]], names[i] === 'description');
+    if (text === null || text.length > limits[names[i]]) return null;
+    req[names[i]] = text;
+  }
+  if (typeof p.price !== 'string' || !/^\d{0,12}$/.test(p.price)) return null;
+  if (typeof p.capacity !== 'string' || !/^\d{0,6}$/.test(p.capacity)) return null;
+  req.price = p.price;
+  req.capacity = p.capacity;
+  if (p.mode === 'update') {
+    if (typeof p.expectedVersion !== 'string') return null;
+    req.expectedVersion = p.expectedVersion;
+  }
+  return req;
+}
+
+function validateBank_(p) {
+  if (!p || typeof p !== 'object' || !p.expected || typeof p.expected !== 'object') return null;
+  var req = { expected: p.expected };
+  var fields = Object.keys(BANK_KEYS);
+  for (var i = 0; i < fields.length; i++) {
+    var text = cleanText_(p[fields[i]], false);
+    if (!text || text.length > BANK_TEXT_MAX || typeof p.expected[fields[i]] !== 'string') return null;
+    req[fields[i]] = text;
+  }
+  return BANK_ACCOUNT_PATTERN.test(req.account) ? req : null;
 }
 
 /** Ghi I đến M rồi đọc lại. Trả về dòng mới, hoặc null nếu đọc lại không khớp. */
@@ -301,7 +505,8 @@ function readWorkshops_(book) {
       var text = function (h) { return col[h] < 0 ? '' : String(shown[i][col[h]]).trim(); };
       var num = function (h) { return col[h] < 0 ? '' : money_(values[i][col[h]], shown[i][col[h]]); };
       if (!WORKSHOP_CODE_PATTERN.test(text('code'))) continue;
-      list.push({ code: text('code'), title: text('title'), schedule: text('schedule'), price: num('price'), capacity: num('capacity'), open: text('open').toLowerCase() === 'yes' });
+      list.push({ code: text('code'), title: text('title'), schedule: text('schedule'), price: num('price'), capacity: num('capacity'), open: text('open').toLowerCase() === 'yes', description: text('description'),
+        version: JSON.stringify(WORKSHOP_HEADERS.map(function (h) { return col[h] < 0 ? '' : String(shown[i][col[h]]); })) });
     }
     return list;
   } catch (err) {
@@ -411,7 +616,7 @@ function coded_(code) {
 }
 
 function failFrom_(err, where) {
-  var known = ['not_configured', 'no_sheet', 'schema'];
+  var known = ['not_configured', 'no_sheet', 'schema', 'ws_schema', 'bank_schema'];
   if (err && known.indexOf(err.code) >= 0) return fail_(err.code);
   console.error(where + ' failed: ' + (err && err.message ? err.message : 'unknown'));
   return fail_('server_error');

@@ -23,9 +23,10 @@ function makeSheet(rows, { header = HEADERS } = {}) {
   const show = (cell) => (cell.v instanceof Date ? `D:${cell.v.toISOString()}` : cell.v === null || cell.v === undefined ? '' : String(cell.v));
   const writes = [];
   let lastRow = rows.length + 1;
+  let width = header.length;
   const sheet = {
     getLastRow: () => lastRow,
-    getLastColumn: () => header.length,
+    getLastColumn: () => width,
     getRange(r, c, nr = 1, nc = 1) {
       const grid = (fn) => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => fn(get(r + i, c + j))));
       return {
@@ -42,6 +43,7 @@ function makeSheet(rows, { header = HEADERS } = {}) {
             cells.set(key(r + i, c + j), { fmt: x.fmt, f: isFormula ? v : '', v: isFormula ? '#EVAL' : isEscaped ? v.slice(1) : v });
           }));
           lastRow = Math.max(lastRow, r + nr - 1);
+          width = Math.max(width, c + nc - 1);
         },
       };
     },
@@ -50,7 +52,9 @@ function makeSheet(rows, { header = HEADERS } = {}) {
   return { sheet, writes, snapshot, cells, get, setLastRow: (n) => { lastRow = n; } };
 }
 
-function load({ sheetState, email = OWNER, props, lockFails = false, mutateOnWrite, workshopState, mailFails = false, onSend } = {}) {
+const emptyTab = () => { const s = makeSheet([], { header: [] }); s.setLastRow(0); return s; };
+
+function load({ sheetState, email = OWNER, props, lockFails = false, mutateOnWrite, workshopState, mailFails = false, onSend, tabs = {} } = {}) {
   const mails = [];
   const properties = props || { SPREADSHEET_ID: 'sheet-1', OWNER_EMAIL: OWNER };
   const logs = [];
@@ -59,7 +63,13 @@ function load({ sheetState, email = OWNER, props, lockFails = false, mutateOnWri
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k in properties ? properties[k] : null) }) },
     Session: { getActiveUser: () => ({ getEmail: () => email }) },
     LockService: { getScriptLock: () => ({ waitLock() { if (lockFails) throw new Error('timeout'); }, releaseLock() {} }) },
-    SpreadsheetApp: { openById: () => ({ getSheetByName: (n) => (n === 'DangKy' ? sheetState.sheet : n === 'Workshop' && workshopState ? workshopState.sheet : null) }), flush() {} },
+    SpreadsheetApp: {
+      openById: () => ({
+        getSheetByName: (n) => (n === 'DangKy' ? sheetState.sheet : n === 'Workshop' && workshopState ? workshopState.sheet : tabs[n] ? tabs[n].sheet : null),
+        insertSheet: (n) => { tabs[n] = emptyTab(); return tabs[n].sheet; },
+      }),
+      flush() {},
+    },
     MailApp: { sendEmail(m) { if (mailFails) throw new Error('quota'); mails.push({ ...m }); if (onSend) onSend(); } },
     HtmlService: { createHtmlOutput: (h) => ({ html: h }), createHtmlOutputFromFile: (f) => ({ file: f, setTitle() { return this; }, addMetaTag() { return this; } }) },
     Utilities: {
@@ -282,7 +292,8 @@ test('đọc cột N đến P và tab Workshop', () => {
   assert.equal(data.rows[0].intent, 'register');
   assert.equal(data.rows[0].amount, '890000');
   assert.equal(data.rows[0].paidClaimedAt, '2026-11-15T09:00:00+07:00');
-  assert.deepEqual(JSON.parse(JSON.stringify(data.workshops)), [{ code: 'AI-1', title: 'Video AI', schedule: 'Thứ Bảy 09:00', price: '990000', capacity: '12', open: true }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(data.workshops)), [{ code: 'AI-1', title: 'Video AI', schedule: 'Thứ Bảy 09:00', price: '990000', capacity: '12', open: true, description: '',
+    version: JSON.stringify(['AI-1', 'Video AI', 'Thứ Bảy 09:00', '990.000', '12', 'yes', '']) }]);
 });
 
 test('thiếu cột N đến P và tab Workshop vẫn chạy', () => {
@@ -350,4 +361,104 @@ test('không gửi khi: không phải chủ lớp, thiếu email, nhiều địa
     assert.equal(mails.length, 0);
     assert.equal(s.snapshot(), before);
   }
+});
+
+/* ---------- Cài đặt workshop và tài khoản ---------- */
+
+const WS = ['code', 'title', 'schedule', 'price', 'capacity', 'open', 'description'];
+const wsInput = (over = {}) => ({ mode: 'create', code: 'PHIM-1', title: 'Làm phim', schedule: 'CN 09:00', price: '990000', capacity: '12', open: true, description: 'Dòng 1\nDòng 2', ...over });
+const config = (tabs = {}, opts = {}) => ({ tabs, ...load({ sheetState: fixture(), tabs, ...opts }) });
+const cellsOf = (tab, row, n = 7) => Array.from({ length: n }, (_, i) => tab.get(row, i + 1).v);
+const listed = (ctx, code) => ctx.apiLoad().data.workshops.find((w) => w.code === code);
+
+test('tạo workshop: tự tạo tab và tiêu đề, ghi văn bản, không đụng DangKy', () => {
+  const s = fixture();
+  const before = s.snapshot();
+  const tabs = {};
+  const { ctx } = load({ sheetState: s, tabs });
+  const r = ctx.apiSaveWorkshop(wsInput());
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(cellsOf(tabs.Workshop, 1), WS);
+  assert.deepEqual(cellsOf(tabs.Workshop, 2), ['PHIM-1', 'Làm phim', 'CN 09:00', '990000', '12', 'yes', 'Dòng 1\nDòng 2']);
+  assert.equal(tabs.Workshop.get(2, 4).fmt, '@');
+  assert.equal(s.snapshot(), before);
+});
+
+test('mã: không trùng (không phân biệt hoa thường), không F2, đúng mẫu; không mở khi thiếu tên', () => {
+  const { ctx, tabs } = config();
+  assert.equal(ctx.apiSaveWorkshop(wsInput()).ok, true);
+  const before = tabs.Workshop.snapshot();
+  assert.equal(ctx.apiSaveWorkshop(wsInput({ code: 'phim-1' })).error, 'code_taken');
+  for (const code of ['F2', 'f2']) assert.equal(ctx.apiSaveWorkshop(wsInput({ code })).error, 'code_reserved');
+  assert.equal(ctx.apiSaveWorkshop(wsInput({ code: 'B', title: '  ' })).error, 'need_title');
+  const bad = [{ code: 'có dấu' }, { code: 'A'.repeat(21) }, { price: '-1' }, { price: '1.5' }, { capacity: 'nhiều' }, { price: 5 }, { open: 'yes' },
+    { title: 'x'.repeat(201) }, { description: 'x'.repeat(2001) }, { mode: 'delete' }];
+  for (const over of bad) assert.equal(ctx.apiSaveWorkshop(wsInput({ code: 'C', ...over })).error, 'invalid', JSON.stringify(over));
+  assert.equal(tabs.Workshop.snapshot(), before);
+});
+
+test('sửa workshop: chỉ ghi ô đổi của đúng dòng; phát hiện xung đột', () => {
+  const tabs = { Workshop: makeSheet([['AI-1', 'Video AI', 'T7', 'Liên hệ', '', 'no', ''], ['B', 'Khác', '', '', '', 'no', '']], { header: WS }) };
+  const { ctx } = config(tabs);
+  const version = listed(ctx, 'AI-1').version;
+  const edit = wsInput({ mode: 'update', code: 'AI-1', title: 'Video AI', schedule: 'CN', price: '', capacity: '', open: true, description: '', expectedVersion: version });
+  const r = ctx.apiSaveWorkshop(edit);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(tabs.Workshop.writes.map((w) => [w.r, w.c]), [[2, 3], [2, 6]]);
+  assert.equal(tabs.Workshop.get(2, 4).v, 'Liên hệ');
+  assert.equal(ctx.apiSaveWorkshop({ ...edit, title: 'Đè' }).error, 'ws_conflict');
+  assert.equal(tabs.Workshop.get(2, 2).v, 'Video AI');
+  assert.equal(ctx.apiSaveWorkshop({ ...edit, code: 'ai-1' }).error, 'ws_not_found');
+  assert.equal(tabs.Workshop.writes.length, 2);
+});
+
+test('giá trị bắt đầu bằng = hoặc \' không thành công thức', () => {
+  const { ctx, tabs } = config();
+  const r = ctx.apiSaveWorkshop(wsInput({ title: '=1+1', description: "'trích" }));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(tabs.Workshop.get(2, 2).f, '');
+  assert.equal(listed(ctx, 'PHIM-1').title, '=1+1');
+  assert.equal(listed(ctx, 'PHIM-1').description, "'trích");
+});
+
+test('tiêu đề lạ thì dừng; tiêu đề thiếu thì bổ sung', () => {
+  const odd = { Workshop: makeSheet([], { header: ['mã', 'tên'] }) };
+  const before = odd.Workshop.snapshot();
+  assert.equal(config(odd).ctx.apiSaveWorkshop(wsInput()).error, 'ws_schema');
+  assert.equal(odd.Workshop.snapshot(), before);
+  const short = { Workshop: makeSheet([], { header: WS.slice(0, 6) }) };
+  assert.equal(config(short).ctx.apiSaveWorkshop(wsInput()).ok, true);
+  assert.deepEqual(cellsOf(short.Workshop, 1), WS);
+});
+
+test('cài đặt: chỉ chủ lớp, khóa bận thì không ghi', () => {
+  for (const [opts, error] of [[{ email: 'x@y.com' }, 'forbidden'], [{ lockFails: true }, 'busy']]) {
+    const { ctx, tabs } = config({}, opts);
+    assert.equal(ctx.apiSaveWorkshop(wsInput()).error, error);
+    assert.equal(ctx.apiSaveBank({ name: 'N', account: '1', holder: 'H', expected: { name: '', account: '', holder: '' } }).error, error);
+    assert.deepEqual(Object.keys(tabs), []);
+  }
+});
+
+test('tài khoản nhận tiền: tạo tab, giữ số 0 đầu, giữ dòng khác, chống xung đột và khóa lặp', () => {
+  const empty = { name: '', account: '', holder: '' };
+  const bank = { name: 'NH', account: '0012345', holder: 'NGUYEN A' };
+  const { ctx, tabs } = config();
+  const r = ctx.apiSaveBank({ ...bank, expected: empty });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual({ ...r.bank }, bank);
+  assert.equal(tabs.CaiDat.get(2, 2).v, '0012345');
+  assert.equal(tabs.CaiDat.get(2, 2).fmt, '@');
+  assert.equal(ctx.apiSaveBank({ ...bank, name: 'Khác', expected: empty }).error, 'bank_conflict');
+  assert.equal(ctx.apiSaveBank({ ...bank, account: '=1', expected: bank }).error, 'invalid');
+  assert.equal(ctx.apiSaveBank({ ...bank, holder: '', expected: bank }).error, 'invalid');
+  assert.equal(tabs.CaiDat.get(1, 2).v, 'NH');
+
+  const other = { CaiDat: makeSheet([['bank_account', '1']], { header: ['ghi chú', 'giữ'] }) };
+  assert.equal(config(other).ctx.apiSaveBank({ ...bank, expected: { ...empty, account: '1' } }).ok, true);
+  assert.deepEqual(cellsOf(other.CaiDat, 1, 2), ['ghi chú', 'giữ']);
+  assert.equal(other.CaiDat.get(2, 2).v, '0012345');
+
+  const dup = { CaiDat: makeSheet([['bank_name', 'b']], { header: ['bank_name', 'a'] }) };
+  assert.equal(config(dup).ctx.apiSaveBank({ ...bank, expected: { ...empty, name: 'b' } }).error, 'bank_schema');
 });

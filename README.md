@@ -59,18 +59,24 @@ Chọn định dạng này vì đọc được ngay trong Trang tính và nối 
 ## Bảo mật
 
 - Không có API công khai. App là một Apps Script **riêng**, triển khai `Execute as: Me`, `Who has access: Only myself`.
-- Mọi hàm đọc và ghi (`apiLoad`, `apiUpdate`, `apiSendConfirmation`) kiểm tra ở máy chủ: email người dùng phải trùng `OWNER_EMAIL`. Thiếu cấu hình hoặc không xác định được email thì từ chối. Ẩn nút ở giao diện không phải là biện pháp bảo vệ.
+- Mọi hàm đọc và ghi (`apiLoad`, `apiUpdate`, `apiSendConfirmation`, `apiSaveWorkshop`, `apiSaveBank`) kiểm tra ở máy chủ: email người dùng phải trùng `OWNER_EMAIL`. Thiếu cấu hình hoặc không xác định được email thì từ chối. Ẩn nút ở giao diện không phải là biện pháp bảo vệ.
 - Cấu hình (`SPREADSHEET_ID`, `OWNER_EMAIL`) nằm trong Script Properties, không trong mã.
 - Ghi: dùng `LockService`, tìm dòng theo `id` và kiểm tra lại `id` ngay trước khi ghi, so `updatedAt` để phát hiện hai phiên ghi chồng nhau (trả lỗi xung đột kèm bản mới nhất, không ghi đè), ép ô ghi về định dạng văn bản thuần để `=...` không thành công thức, rồi đọc lại để xác nhận A đến H không đổi và I đến M đúng giá trị.
 - Nội dung do học viên nhập luôn được escape khi hiển thị.
 - App chỉ gửi email khi chủ lớp bấm nút xác nhận (quyền `script.send_mail`), không đụng endpoint nhận đăng ký công khai.
 - Lưu ý: hai Apps Script khác nhau không dùng chung khóa. Website chỉ thêm dòng ở cuối, app chỉ ghi vào một dòng đã có, và app kiểm tra lại `id` trước khi ghi, nên hai bên không đè nhau.
 
-## Màn "Lịch học": tab `Workshop`
+## Màn "Workshop": tab `Workshop` và `CaiDat`
 
-Hàng 1: `code | title | schedule | price | capacity | open | description`. Chủ lớp tự sửa trong Trang tính, app chỉ đọc. Mỗi workshop hiện lịch, giá, số đã xác nhận trên sức chứa (không tính dòng kiểm tra) và nút chép link `https://moriclass.com/dangky-workshop.html?w=<code>`. Chưa có tab thì màn này trống, phần còn lại vẫn chạy. Chưa quản lý từng buổi học.
+Chủ lớp cài đặt ngay trong app, không cần mở Trang tính.
+
+- Tab `Workshop`, hàng 1: `code | title | schedule | price | capacity | open | description`. `open` là `yes` hoặc `no`. Giá và sức chứa là số nguyên không âm hoặc để trống (sức chứa trống là không giới hạn).
+- Thêm, sửa, công tắc Mở/Tạm đóng, chép link `https://moriclass.com/dangky-workshop.html?w=<code>`. Không có xóa. Không mở được khi thiếu tên.
+- Mã tự gợi ý từ tên (không dấu, viết hoa), khớp `^[A-Za-z0-9_-]{1,20}$`, không trùng (không phân biệt hoa thường), không tạo `F2`, không đổi sau khi tạo.
+- Tab `CaiDat`, cột A khóa (`bank_name`, `bank_account`, `bank_holder`), cột B giá trị. Số tài khoản lưu dạng văn bản (giữ số 0 đầu), app hỏi lại trước khi lưu. **Ảnh QR trên web là ảnh cố định, đổi tài khoản thì phải thay ảnh QR.**
+- Máy chủ (`apiSaveWorkshop`, `apiSaveBank`): chỉ chủ lớp, `LockService`, kiểm đầu vào, ghi dạng văn bản thuần, đọc lại xác nhận, báo xung đột nếu dữ liệu đã đổi nơi khác. Tự tạo tab hoặc tiêu đề còn thiếu; tiêu đề lạ (hoặc khóa ngân hàng bị lặp) thì dừng. Không đụng dòng khác hay tab `DangKy`.
 
 ## Kiểm thử
 
-- `node --test test/code.test.mjs`: kiểm thử logic với Trang tính và MailApp giả (quyền, đọc, chuyển trạng thái, A đến H không đổi, xung đột, công thức, nhật ký, đầu vào sai, cột N đến P, tab Workshop, thư xác nhận). Đây là mô phỏng dịch vụ Google, **không thay thế** kiểm tra trên Trang tính thật.
+- `node --test test/code.test.mjs`: kiểm thử logic với Trang tính và MailApp giả (quyền, đọc, chuyển trạng thái, A đến H không đổi, xung đột, công thức, nhật ký, đầu vào sai, cột N đến P, tab Workshop, thư xác nhận, lưu workshop và tài khoản). Đây là mô phỏng dịch vụ Google, **không thay thế** kiểm tra trên Trang tính thật.
 - Danh sách kiểm tra trên Trang tính thật: `docs/DEPLOY.md`.

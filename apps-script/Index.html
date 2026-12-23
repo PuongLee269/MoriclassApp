@@ -177,6 +177,12 @@ button[data-noemail]{cursor:not-allowed}
 .ws{padding:16px;display:flex;flex-direction:column;gap:12px}
 .ws h2{overflow-wrap:anywhere}
 .ws .acts{margin-top:auto}
+.ws .sw{padding:0}
+.ws .acts .btn,.ws .sw label{min-height:38px}
+.inp{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:10px;font-size:16px;min-width:0}
+.inp[readonly]{color:var(--mute);background:var(--panel2)}
+.form{display:grid;gap:12px;padding:16px;max-width:520px}
+.drawer>*{flex:none}
 @media (max-width:760px){
   .reg{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"who st" "c2 c3"}
   .reg .who{grid-area:who}.reg .c4{grid-area:st;text-align:right}.reg .c2{grid-area:c2}.reg .c3{grid-area:c3;text-align:right}
@@ -227,7 +233,16 @@ var ERR = {
   no_sheet: 'Không thấy tab DangKy trong Trang tính.',
   schema: 'Tiêu đề cột của tab DangKy không đúng. App dừng lại để không ghi nhầm.',
   server_error: 'Có lỗi ở máy chủ. Hãy thử lại.',
-  network: 'Không kết nối được. Kiểm tra mạng rồi thử lại.'
+  network: 'Không kết nối được. Kiểm tra mạng rồi thử lại.',
+  need_title: 'Nhập tên workshop trước khi mở đăng ký.',
+  code_reserved: 'Mã F2 dành cho lớp cũ, hãy chọn mã khác.',
+  code_taken: 'Mã này đã có, hãy chọn mã khác.',
+  ws_not_found: 'Không tìm thấy workshop này. Hãy bấm Làm mới.',
+  ws_duplicate: 'Trang tính có hai dòng trùng mã này nên app không sửa.',
+  ws_conflict: 'Workshop vừa được thay đổi ở nơi khác. Đã tải bản mới nhất, chưa ghi gì; hãy kiểm tra rồi lưu lại.',
+  ws_schema: 'Tiêu đề cột của tab Workshop không đúng. App dừng lại để không ghi nhầm.',
+  bank_conflict: 'Tài khoản nhận tiền vừa được thay đổi ở nơi khác. Đã tải bản mới nhất, chưa ghi gì.',
+  bank_schema: 'Tab CaiDat có khóa bị lặp. App dừng lại để không ghi nhầm.'
 };
 var $ = function (s) { return document.querySelector(s); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -242,7 +257,7 @@ function realApi() {
       arg === undefined ? run[fn]() : run[fn](arg);
     });
   }
-  return { load: function () { return call('apiLoad'); }, update: function (p) { return call('apiUpdate', p); }, send: function (p) { return call('apiSendConfirmation', p); } };
+  return { load: function () { return call('apiLoad'); }, update: function (p) { return call('apiUpdate', p); }, send: function (p) { return call('apiSendConfirmation', p); }, saveWorkshop: function (p) { return call('apiSaveWorkshop', p); }, saveBank: function (p) { return call('apiSaveBank', p); } };
 }
 function demoApi() {
   var T = TEST_PREFIX + ' ';
@@ -257,13 +272,28 @@ function demoApi() {
     Object.assign(mk('DK0005', 'Phạm Ngọc Lan (mẫu)', '0978000222', 'new', '2026-11-15T08:05:00+07:00'), { workshop: 'AI-VIDEO', intent: 'consult', amount: '990000' })
   );
   var workshops = [
-    { code: 'AI-VIDEO', title: 'Workshop làm video bằng AI (mẫu)', schedule: 'Thứ Bảy 09:00, 16/01', price: '990000', capacity: '12', open: true },
-    { code: 'F2', title: 'Lớp F2', schedule: 'Tối thứ Ba và thứ Năm', price: '2500000', capacity: '', open: false }
+    { code: 'AI-VIDEO', title: 'Workshop làm video bằng AI (mẫu)', schedule: 'Thứ Bảy 09:00, 16/01', price: '990000', capacity: '12', open: true, description: 'Một buổi thực hành làm video bằng AI.', version: '1' },
+    { code: 'F2', title: 'Lớp F2', schedule: 'Tối thứ Ba và thứ Năm', price: '2500000', capacity: '', open: false, description: '', version: '1' }
   ];
+  var bank = { name: 'Ngân hàng mẫu', account: '0012345678', holder: 'CHU LOP MAU' };
   function mk(id, name, phone, status, at, msg, log) { return { intent: '', amount: '', paidClaimedAt: '', id: id, createdAt: at, name: name, phone: phone, email: '', workshop: 'F2', preferredContact: 'zalo', message: msg || '', status: status, note: '', contactLog: log || '', confirmedAt: '', updatedAt: '' }; }
   var wait = function (v) { return new Promise(function (r) { setTimeout(function () { r(JSON.parse(JSON.stringify(v))); }, 250); }); };
   return {
-    load: function () { return wait({ ok: true, data: { rows: rows, workshops: workshops, user: 'demo@local', loadedAt: new Date().toISOString(), sheetName: 'DangKy' } }); },
+    load: function () { return wait({ ok: true, data: { rows: rows, workshops: workshops, bank: bank, user: 'demo@local', loadedAt: new Date().toISOString(), sheetName: 'DangKy' } }); },
+    saveWorkshop: function (p) {
+      var i = workshops.map(function (w) { return w.code.toLowerCase(); }).indexOf(p.code.toLowerCase());
+      if (p.open && !p.title) return wait({ ok: false, error: 'need_title' });
+      if (p.mode === 'create' && i >= 0) return wait({ ok: false, error: 'code_taken' });
+      if (p.mode === 'update' && i < 0) return wait({ ok: false, error: 'ws_not_found' });
+      if (p.mode === 'update' && workshops[i].version !== p.expectedVersion) return wait({ ok: false, error: 'ws_conflict', workshops: workshops });
+      var next = { code: p.code, title: p.title, schedule: p.schedule, price: p.price, capacity: p.capacity, open: p.open, description: p.description, version: String(Date.now()) };
+      if (i < 0) workshops.push(next); else workshops[i] = next;
+      return wait({ ok: true, workshops: workshops });
+    },
+    saveBank: function (p) {
+      bank = { name: p.name, account: p.account, holder: p.holder };
+      return wait({ ok: true, bank: bank });
+    },
     send: function (p) {
       var row = rows.filter(function (r) { return r.id === p.id; })[0];
       if (!row) return wait({ ok: false, error: 'not_found' });
@@ -289,7 +319,7 @@ function demoApi() {
 }
 
 /* ---- Trạng thái ---- */
-var S = { rows: [], workshops: [], ws: 'all', mailMsg: null, user: '', loadedAt: '', loading: true, error: '', filter: 'all', query: '', hideTests: false, openId: '', saving: false };
+var S = { rows: [], workshops: [], bank: { name: '', account: '', holder: '' }, bankDraft: null, form: null, ws: 'all', mailMsg: null, user: '', loadedAt: '', loading: true, error: '', filter: 'all', query: '', hideTests: false, openId: '', saving: false };
 var isTest = function (r) { return r.name.indexOf(TEST_PREFIX) === 0; };
 var real = function () { return S.rows.filter(function (r) { return !isTest(r); }); };
 var count = function (st) { return real().filter(function (r) { return r.status === st; }).length; };
@@ -330,7 +360,7 @@ function parseLog(text) {
 }
 
 /* ---- Điều hướng ---- */
-var VIEWS = [['tong-quan', 'Tổng quan'], ['dang-ky', 'Đăng ký'], ['lich', 'Lịch học'], ['ket-noi', 'Kết nối']];
+var VIEWS = [['tong-quan', 'Tổng quan'], ['dang-ky', 'Đăng ký'], ['workshop', 'Workshop'], ['ket-noi', 'Kết nối']];
 function route() { return (location.hash || '#tong-quan').slice(1).split('/')[0]; }
 function navHtml() {
   var cur = route(), n = count('new');
@@ -344,7 +374,7 @@ function render() {
   var dot = $('#dot'), sync = $('#syncText');
   dot.style.background = S.error ? 'var(--bad)' : DEMO ? 'var(--warn)' : 'var(--ok)';
   sync.textContent = S.loading ? 'Đang tải…' : S.error ? 'Chưa tải được dữ liệu' : (DEMO ? 'Dữ liệu mẫu' : 'Đã đọc từ Trang tính ' + fmtTime(S.loadedAt));
-  var views = { 'tong-quan': overview, 'dang-ky': registrations, lich: schedule, 'ket-noi': connect };
+  var views = { 'tong-quan': overview, 'dang-ky': registrations, workshop: workshopsView, 'ket-noi': connect };
   var body = (views[route()] || overview)();
   var banner = (DEMO ? '<div class="banner warn">Chế độ xem thử: dữ liệu mẫu, thay đổi không được lưu vào Trang tính.</div>' : '') +
     (S.error ? '<div class="banner bad">' + esc(ERR[S.error] || ERR.server_error) + '<button class="btn sm" data-reload>Thử lại</button></div>' : '');
@@ -371,18 +401,117 @@ function overview() {
     '</div></section>'));
 }
 
-/* ---- Lịch học ---- */
-function schedule() {
+/* ---- Workshop ---- */
+function workshopsView() {
+  var busy = S.saving ? ' disabled' : '';
   var cards = S.workshops.map(function (w) {
     var n = real().filter(function (r) { return r.workshop === w.code && r.status === 'confirmed'; }).length;
     var cap = Number(w.capacity) || 0, link = LINK_BASE + encodeURIComponent(w.code);
-    return '<section class="card ws"><div><h2>' + esc(w.title || w.code) + '</h2><div class="tags"><span class="mono mute">' + esc(w.code) + '</span><span class="pill ' + (w.open ? 'ok">Đang mở' : 'off">Đã đóng') + '</span></div></div>' +
-      '<dl class="kv"><dt>Lịch</dt><dd>' + esc(w.schedule || 'Chưa có') + '</dd><dt>Giá</dt><dd>' + esc(money(w.price) || 'Chưa có') + '</dd><dt>Đã xác nhận</dt><dd>' + n + (cap ? ' / ' + cap + ' chỗ<div class="bar"><i style="width:' + Math.min(100, Math.round(n / cap * 100)) + '%"></i></div>' : ' (không giới hạn)') + '</dd><dt>Link đăng ký</dt><dd class="mono">' + esc(link) + '</dd></dl>' +
-      '<div class="acts"><button class="btn sm pri" data-copy="' + esc(link) + '">Chép link</button><button class="btn sm" data-ws="' + esc(w.code) + '">Xem đăng ký</button></div></section>';
+    return '<section class="card ws"><div><h2>' + esc(w.title || w.code) + '</h2><div class="tags"><span class="mono mute">' + esc(w.code) + '</span><span class="pill ' + (w.open ? 'ok">Đang mở' : 'off">Tạm đóng') + '</span></div></div>' +
+      '<div class="sw"><label>Mở đăng ký<input type="checkbox" role="switch" data-wsopen="' + esc(w.code) + '"' + (w.open ? ' checked' : '') + busy + '></label></div>' +
+      '<dl class="kv"><dt>Lịch</dt><dd>' + esc(w.schedule || 'Chưa có') + '</dd><dt>Giá</dt><dd>' + esc(money(w.price) || 'Chưa có') + '</dd><dt>Đã xác nhận</dt><dd>' + n + (cap ? ' / ' + cap + ' chỗ<div class="bar"><i style="width:' + Math.min(100, Math.round(n / cap * 100)) + '%"></i></div>' : w.capacity === '' ? ' (không giới hạn)' : ' / 0 chỗ') + '</dd>' +
+      (w.description ? '<dt>Mô tả</dt><dd style="white-space:pre-line">' + esc(w.description) + '</dd>' : '') + '<dt>Link đăng ký</dt><dd class="mono">' + esc(link) + '</dd></dl>' +
+      '<div class="acts"><button class="btn sm pri" data-copy="' + esc(link) + '">Chép link</button><button class="btn sm" data-wsedit="' + esc(w.code) + '">Sửa</button><button class="btn sm" data-ws="' + esc(w.code) + '">Xem đăng ký</button></div></section>';
   }).join('');
-  return head('Lịch học', 'Workshop lấy từ tab Workshop. Số đã xác nhận không tính dòng kiểm tra.', '<button class="btn" data-reload>Làm mới</button>') +
-    (cards ? '<div class="grid ws-grid">' + cards + '</div>' : loadingOrEmpty() || '<div class="card"><div class="state"><b>Chưa có workshop nào</b>Thêm tab Workshop vào Trang tính (xem docs/DEPLOY.md), rồi bấm Làm mới.</div></div>');
+  return head('Workshop', 'Thêm, sửa và mở đăng ký ngay tại đây. Số đã xác nhận không tính dòng kiểm tra.', '<button class="btn" data-reload>Làm mới</button><button class="btn pri" data-wsnew>Thêm workshop</button>') +
+    (cards ? '<div class="grid ws-grid">' + cards + '</div>' : loadingOrEmpty() || '<div class="card"><div class="state"><b>Chưa có workshop nào</b>Bấm “Thêm workshop” để tạo.</div></div>') +
+    bankCard();
 }
+function bankCard() {
+  var b = S.bankDraft || S.bank;
+  var field = function (k, l, extra) { return '<div><label class="field-l" for="bank-' + k + '">' + l + '</label><input class="inp" id="bank-' + k + '" data-bank="' + k + '" maxlength="' + (k === 'account' ? 34 : 100) + '" autocomplete="off"' + (extra || '') + ' value="' + esc(b[k]) + '"></div>'; };
+  return '<section class="card" style="margin-top:16px"><header><h2>Tài khoản nhận tiền</h2></header><div class="form">' +
+    field('name', 'Tên ngân hàng') + field('account', 'Số tài khoản', ' inputmode="numeric"') + field('holder', 'Chủ tài khoản') +
+    '<div class="mute">Ảnh QR trên web là ảnh cố định, đổi tài khoản thì phải thay ảnh QR.</div>' +
+    '<div><button class="btn pri" data-banksave' + (S.saving || S.loading || S.error ? ' disabled' : '') + '>Lưu tài khoản</button></div></div></section>';
+}
+function saveBank() {
+  if (S.saving) return;
+  var d = S.bankDraft || S.bank;
+  var p = { name: d.name.trim(), account: d.account.trim(), holder: d.holder.trim(), expected: S.bank };
+  if (!p.name || !p.account || !p.holder) { toast('Hãy nhập đủ ba ô'); return; }
+  if (!/^[0-9A-Za-z .-]{1,34}$/.test(p.account)) { toast('Số tài khoản chỉ gồm chữ, số, dấu cách, chấm, gạch'); return; }
+  if (!window.confirm('Lưu tài khoản nhận tiền này?\n\nNgân hàng: ' + p.name + '\nSố tài khoản: ' + p.account + '\nChủ tài khoản: ' + p.holder + '\n\nẢnh QR trên web không tự đổi theo.')) return;
+  S.saving = true; render();
+  api.saveBank(p).then(function (res) {
+    S.saving = false;
+    if (res && res.bank) { S.bank = res.bank; S.bankDraft = null; }
+    toast(res && res.ok ? 'Đã lưu tài khoản' : ERR[(res && res.error) || 'server_error'] || ERR.server_error);
+    render();
+  }, function () { S.saving = false; toast(ERR.network); load(true); });
+}
+
+/* Mã gợi ý: bỏ dấu, viết hoa, tối đa 20 ký tự, tránh trùng và F2. */
+function suggestCode(title) {
+  var base = String(title).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'D').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20).replace(/-+$/, '');
+  if (!base) return '';
+  var code = base;
+  for (var i = 2; code === 'F2' || codeTaken(code); i++) code = base.slice(0, 20 - String(i).length - 1) + '-' + i;
+  return code;
+}
+function codeTaken(code) { return S.workshops.some(function (w) { return w.code.toLowerCase() === code.toLowerCase(); }); }
+function workshopForm(code, message) {
+  var w = code ? workshop(code) : null;
+  if (code && !w) return;
+  S.openId = '';
+  S.form = { mode: w ? 'update' : 'create', version: w ? w.version : '', codeTyped: false };
+  var v = w || { code: '', title: '', schedule: '', price: '', capacity: '', open: false, description: '' };
+  var input = function (k, l, extra) { return '<div><label class="field-l" for="ws-' + k + '">' + l + '</label><input class="inp" id="ws-' + k + '" autocomplete="off" value="' + esc(v[k]) + '" ' + extra + '></div>'; };
+  $('#layer').innerHTML = '<div class="scrim" data-close></div><aside class="drawer" role="dialog" aria-label="' + (w ? 'Sửa workshop' : 'Thêm workshop') + '">' +
+    '<h2>' + (w ? 'Sửa workshop' : 'Thêm workshop') + '</h2>' +
+    '<div class="banner bad" id="ws-error" role="alert" style="margin:0"' + (message ? '' : ' hidden') + '>' + esc(message || '') + '</div>' +
+    input('title', 'Tên workshop', 'maxlength="200"') +
+    input('code', w ? 'Mã (không đổi được)' : 'Mã (tự gợi ý, không đổi được sau khi tạo)', 'maxlength="20" autocapitalize="characters"' + (w ? ' readonly' : '')) +
+    input('schedule', 'Lịch học', 'maxlength="200"') +
+    input('price', 'Giá (đồng, để trống nếu chưa có)', 'inputmode="numeric" maxlength="15"') +
+    input('capacity', 'Sức chứa (để trống nếu không giới hạn)', 'inputmode="numeric" maxlength="6"') +
+    '<div><label class="field-l" for="ws-description">Mô tả</label><textarea class="inp" id="ws-description" maxlength="2000" rows="4">' + esc(v.description) + '</textarea></div>' +
+    '<div class="sw"><label>Mở đăng ký (tắt là tạm đóng)<input type="checkbox" role="switch" id="ws-open"' + (v.open ? ' checked' : '') + '></label></div>' +
+    '<div class="acts"><button class="btn" data-close>Đóng</button><button class="btn pri" data-wssave>' + (w ? 'Lưu thay đổi' : 'Tạo workshop') + '</button></div></aside>';
+}
+function formError(text) { var el = $('#ws-error'); if (el) { el.textContent = text; el.hidden = false; el.scrollIntoView({ block: 'nearest' }); } toast(text); }
+function sendWorkshop(payload, done, failed) {
+  S.saving = true;
+  api.saveWorkshop(payload).then(function (res) {
+    S.saving = false;
+    if (res && res.workshops) S.workshops = res.workshops;
+    if (res && res.ok) done(res); else failed((res && res.error) || 'server_error');
+    render();
+  }, function () { S.saving = false; failed('network'); load(true); });
+}
+function submitWorkshop() {
+  if (S.saving || !S.form) return;
+  var val = function (k) { return $('#ws-' + k).value.trim(); };
+  var number = function (k) { var t = val(k).replace(/\s|đ/gi, ''); return /^\d{1,3}([.,]\d{3})+$/.test(t) ? t.replace(/[.,]/g, '') : t; };
+  var p = { mode: S.form.mode, code: val('code'), title: val('title'), schedule: val('schedule'), price: number('price'), capacity: number('capacity'), open: $('#ws-open').checked, description: val('description') };
+  if (p.mode === 'update') p.expectedVersion = S.form.version;
+  if (p.open && !p.title) return formError(ERR.need_title);
+  if (!/^[A-Za-z0-9_-]{1,20}$/.test(p.code)) return formError('Mã gồm 1 đến 20 ký tự: chữ không dấu, số, gạch ngang hoặc gạch dưới.');
+  if (p.mode === 'create' && p.code.toUpperCase() === 'F2') return formError(ERR.code_reserved);
+  if (p.mode === 'create' && codeTaken(p.code)) return formError(ERR.code_taken);
+  if (!/^\d{0,12}$/.test(p.price) || !/^\d{0,6}$/.test(p.capacity)) return formError('Giá và sức chứa là số nguyên không âm, hoặc để trống.');
+  var btn = $('[data-wssave]'), form = S.form;
+  btn.disabled = true;
+  sendWorkshop(p, function (res) {
+    if (S.form === form) closeLayer();
+    toast(res.unchanged ? 'Không có gì thay đổi' : p.mode === 'create' ? 'Đã tạo workshop' : 'Đã lưu workshop');
+  }, function (error) {
+    btn.disabled = false;
+    if (S.form !== form) toast(ERR[error] || ERR.server_error);
+    else if (error === 'ws_conflict') workshopForm(p.code, ERR.ws_conflict);
+    else formError(ERR[error] || ERR.server_error);
+  });
+}
+function toggleWorkshop(code, open) {
+  var w = workshop(code);
+  if (!w || S.saving) return render();
+  if (open && !w.title) { toast(ERR.need_title); return render(); }
+  sendWorkshop({ mode: 'update', code: w.code, title: w.title, schedule: w.schedule, price: w.price, capacity: w.capacity, open: open, description: w.description, expectedVersion: w.version },
+    function () { toast(open ? 'Đã mở đăng ký' : 'Đã tạm đóng đăng ký'); },
+    function (error) { toast(ERR[error] || ERR.server_error); });
+  render();
+}
+function closeLayer() { S.openId = ''; S.form = null; $('#layer').innerHTML = ''; }
 
 /* ---- Đăng ký ---- */
 function filtered() {
@@ -483,7 +612,7 @@ function load(quiet) {
   return api.load().then(function (res) {
     S.loading = false;
     if (!res || !res.ok) { S.error = (res && res.error) || 'server_error'; }
-    else { S.rows = res.data.rows; S.workshops = res.data.workshops || []; S.user = res.data.user; S.loadedAt = res.data.loadedAt; }
+    else { S.rows = res.data.rows; S.workshops = res.data.workshops || []; S.bank = res.data.bank || { name: '', account: '', holder: '' }; S.user = res.data.user; S.loadedAt = res.data.loadedAt; }
     refresh();
   }, function () { S.loading = false; S.error = 'network'; refresh(); });
 }
@@ -538,14 +667,28 @@ document.addEventListener('click', function (e) {
   if (t.closest('[data-note]')) { save({ note: $('#note-input').value }, 'Đã lưu ghi chú'); return; }
   if (t.closest('[data-addlog]')) { var v = $('#log-input').value.trim(); if (!v) { toast('Chưa nhập nội dung nhật ký'); return; } save({ logEntry: v }, 'Đã thêm vào nhật ký'); return; }
   var cp = t.closest('[data-copy]'); if (cp) { copyText(cp.dataset.copy); return; }
-  if (t.closest('[data-close]')) { S.openId = ''; $('#layer').innerHTML = ''; }
+  if (t.closest('[data-wsnew]')) { workshopForm(''); return; }
+  var edit = t.closest('[data-wsedit]'); if (edit) { workshopForm(edit.dataset.wsedit); return; }
+  if (t.closest('[data-wssave]')) { submitWorkshop(); return; }
+  if (t.closest('[data-banksave]')) { saveBank(); return; }
+  if (t.closest('[data-close]')) closeLayer();
 });
 document.addEventListener('input', function (e) { if (e.target.id === 'q') { S.query = e.target.value; var p = e.target.selectionStart; render(); var q = $('#q'); if (q) { q.focus(); q.setSelectionRange(p, p); } } });
-document.addEventListener('change', function (e) { if (e.target.id === 'ws') { S.ws = e.target.value; render(); } });
-document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { S.openId = ''; $('#layer').innerHTML = ''; } });
+document.addEventListener('input', function (e) {
+  var t = e.target;
+  if (t.dataset.bank) { S.bankDraft = Object.assign({}, S.bankDraft || S.bank); S.bankDraft[t.dataset.bank] = t.value; }
+  if (!S.form || S.form.mode !== 'create') return;
+  if (t.id === 'ws-code') S.form.codeTyped = t.value !== '';
+  if (t.id === 'ws-title' && !S.form.codeTyped) $('#ws-code').value = suggestCode(t.value);
+});
+document.addEventListener('change', function (e) {
+  if (e.target.id === 'ws') { S.ws = e.target.value; render(); }
+  if (e.target.dataset.wsopen) toggleWorkshop(e.target.dataset.wsopen, e.target.checked);
+});
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeLayer(); });
 document.addEventListener('visibilitychange', function () { if (!document.hidden && !S.saving && !S.openId && Date.now() - Date.parse(S.loadedAt || 0) > 60000) load(true); });
 $('#theme').addEventListener('click', function () { var r = document.documentElement; var dark = r.dataset.theme ? r.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; r.dataset.theme = dark ? 'light' : 'dark'; });
-window.addEventListener('hashchange', function () { S.openId = ''; $('#layer').innerHTML = ''; render(); openFromHash(location.hash); });
+window.addEventListener('hashchange', function () { closeLayer(); render(); openFromHash(location.hash); });
 
 /* Liên kết sâu từ email: #dang-ky/DK0001 (hoặc ?id=DK0001). Trong Apps Script, địa chỉ trang ngoài lấy qua google.script.url. */
 function openFromHash(hash, param) {
