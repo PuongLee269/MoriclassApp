@@ -27,6 +27,8 @@ function makeSheet(rows, { header = HEADERS } = {}) {
   const sheet = {
     getLastRow: () => lastRow,
     getLastColumn: () => width,
+    getMaxColumns: () => Math.max(width, 26),
+    insertColumnsAfter() {},
     getRange(r, c, nr = 1, nc = 1) {
       const grid = (fn) => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => fn(get(r + i, c + j))));
       return {
@@ -292,8 +294,8 @@ test('đọc cột N đến P và tab Workshop', () => {
   assert.equal(data.rows[0].intent, 'register');
   assert.equal(data.rows[0].amount, '890000');
   assert.equal(data.rows[0].paidClaimedAt, '2026-11-15T09:00:00+07:00');
-  assert.deepEqual(JSON.parse(JSON.stringify(data.workshops)), [{ code: 'AI-1', title: 'Video AI', schedule: 'Thứ Bảy 09:00', price: '990000', capacity: '12', open: true, description: '',
-    version: JSON.stringify(['AI-1', 'Video AI', 'Thứ Bảy 09:00', '990.000', '12', 'yes', '']) }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(data.workshops)), [{ code: 'AI-1', title: 'Video AI', schedule: 'Thứ Bảy 09:00', price: '990000', capacity: '12', open: true, description: '', location: '',
+    version: JSON.stringify(['AI-1', 'Video AI', 'Thứ Bảy 09:00', '990.000', '12', 'yes', '', '']) }]);
 });
 
 test('thiếu cột N đến P và tab Workshop vẫn chạy', () => {
@@ -365,10 +367,10 @@ test('không gửi khi: không phải chủ lớp, thiếu email, nhiều địa
 
 /* ---------- Cài đặt workshop và tài khoản ---------- */
 
-const WS = ['code', 'title', 'schedule', 'price', 'capacity', 'open', 'description'];
-const wsInput = (over = {}) => ({ mode: 'create', code: 'PHIM-1', title: 'Làm phim', schedule: 'CN 09:00', price: '990000', capacity: '12', open: true, description: 'Dòng 1\nDòng 2', ...over });
+const WS = ['code', 'title', 'schedule', 'price', 'capacity', 'open', 'description', 'location'];
+const wsInput = (over = {}) => ({ mode: 'create', code: 'PHIM-1', title: 'Làm phim', schedule: 'CN 09:00', price: '990000', capacity: '12', open: true, description: 'Dòng 1\nDòng 2', location: 'Hà Nội', ...over });
 const config = (tabs = {}, opts = {}) => ({ tabs, ...load({ sheetState: fixture(), tabs, ...opts }) });
-const cellsOf = (tab, row, n = 7) => Array.from({ length: n }, (_, i) => tab.get(row, i + 1).v);
+const cellsOf = (tab, row, n = 8) => Array.from({ length: n }, (_, i) => tab.get(row, i + 1).v);
 const listed = (ctx, code) => ctx.apiLoad().data.workshops.find((w) => w.code === code);
 
 test('tạo workshop: tự tạo tab và tiêu đề, ghi văn bản, không đụng DangKy', () => {
@@ -379,7 +381,7 @@ test('tạo workshop: tự tạo tab và tiêu đề, ghi văn bản, không đ�
   const r = ctx.apiSaveWorkshop(wsInput());
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(cellsOf(tabs.Workshop, 1), WS);
-  assert.deepEqual(cellsOf(tabs.Workshop, 2), ['PHIM-1', 'Làm phim', 'CN 09:00', '990000', '12', 'yes', 'Dòng 1\nDòng 2']);
+  assert.deepEqual(cellsOf(tabs.Workshop, 2), ['PHIM-1', 'Làm phim', 'CN 09:00', '990000', '12', 'yes', 'Dòng 1\nDòng 2', 'Hà Nội']);
   assert.equal(tabs.Workshop.get(2, 4).fmt, '@');
   assert.equal(s.snapshot(), before);
 });
@@ -401,7 +403,7 @@ test('sửa workshop: chỉ ghi ô đổi của đúng dòng; phát hiện xung 
   const tabs = { Workshop: makeSheet([['AI-1', 'Video AI', 'T7', 'Liên hệ', '', 'no', ''], ['B', 'Khác', '', '', '', 'no', '']], { header: WS }) };
   const { ctx } = config(tabs);
   const version = listed(ctx, 'AI-1').version;
-  const edit = wsInput({ mode: 'update', code: 'AI-1', title: 'Video AI', schedule: 'CN', price: '', capacity: '', open: true, description: '', expectedVersion: version });
+  const edit = wsInput({ mode: 'update', code: 'AI-1', title: 'Video AI', schedule: 'CN', price: '', capacity: '', open: true, description: '', location: '', expectedVersion: version });
   const r = ctx.apiSaveWorkshop(edit);
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(tabs.Workshop.writes.map((w) => [w.r, w.c]), [[2, 3], [2, 6]]);
@@ -461,4 +463,55 @@ test('tài khoản nhận tiền: tạo tab, giữ số 0 đầu, giữ dòng kh
 
   const dup = { CaiDat: makeSheet([['bank_name', 'b']], { header: ['bank_name', 'a'] }) };
   assert.equal(config(dup).ctx.apiSaveBank({ ...bank, expected: { ...empty, name: 'b' } }).error, 'bank_schema');
+});
+
+/* ---------- Địa điểm và nút chọn lịch ---------- */
+
+test('tab cũ 7 cột: đọc được, lưu thì thêm tiêu đề location ở cột H, A đến G giữ nguyên', () => {
+  const old = ['AI-1', 'Video AI', 'T7', '200000', '', 'no', ''];
+  const tabs = { Workshop: makeSheet([old], { header: WS.slice(0, 7) }) };
+  const { ctx } = config(tabs);
+  const before = listed(ctx, 'AI-1');
+  assert.equal(before.location, '');
+  const r = ctx.apiSaveWorkshop(wsInput({ mode: 'update', code: 'AI-1', title: 'Video AI', schedule: 'T7', price: '200000', capacity: '', open: false, description: '', location: '=1+1', expectedVersion: before.version }));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(cellsOf(tabs.Workshop, 1), WS);
+  assert.deepEqual(cellsOf(tabs.Workshop, 2), [...old, '=1+1']);
+  assert.equal(tabs.Workshop.get(2, 8).f, '');
+});
+
+test('cột H đã có nội dung lạ thì không ghi', () => {
+  const tabs = { Workshop: makeSheet([], { header: [...WS.slice(0, 7), 'ghi chú'] }) };
+  const before = tabs.Workshop.snapshot();
+  assert.equal(config(tabs).ctx.apiSaveWorkshop(wsInput()).error, 'ws_schema');
+  assert.equal(tabs.Workshop.snapshot(), before);
+});
+
+test('đổi địa điểm ở nơi khác thì báo xung đột; địa điểm quá dài hoặc thiếu bị từ chối', () => {
+  const { ctx, tabs } = config();
+  assert.equal(ctx.apiSaveWorkshop(wsInput()).ok, true);
+  const version = listed(ctx, 'PHIM-1').version;
+  tabs.Workshop.get(2, 8).v = 'Nơi khác';
+  assert.equal(ctx.apiSaveWorkshop(wsInput({ mode: 'update', expectedVersion: version })).error, 'ws_conflict');
+  for (const location of ['x'.repeat(201), undefined]) assert.equal(ctx.apiSaveWorkshop(wsInput({ code: 'C', location })).error, 'invalid');
+});
+
+test('thư xác nhận có địa điểm', () => {
+  const sheet = makeSheet([['AI-1', 'Video AI', 'Tối Thứ 7', '990000', '', 'yes', '', '44 Triều Khúc']], { header: WS });
+  const { ctx, mails } = setup({}, { workshopState: sheet });
+  assert.equal(send(ctx).ok, true);
+  assert.ok(mails[0].body.includes('Địa điểm: 44 Triều Khúc'));
+});
+
+test('nút chọn lịch: sinh chuỗi và đọc lại, chuỗi lạ trả null', () => {
+  const html = fs.readFileSync(path.join(dir, '..', 'apps-script', 'Index.html'), 'utf8');
+  const ctx = vm.createContext({});
+  vm.runInContext(html.split('/* schedule:start */')[1].split('/* schedule:end */')[0], ctx);
+  assert.equal(ctx.buildSchedule(['Tối'], ['Chủ nhật', 'Thứ 7']), 'Tối Thứ 7, Chủ nhật');
+  assert.equal(ctx.buildSchedule(['Tối', 'Chiều'], ['Thứ 4']), 'Chiều, tối Thứ 4');
+  for (const text of ['', 'Tối', 'Thứ 2', 'Chiều, tối Thứ 4', 'Tối Thứ 7, Chủ nhật']) {
+    const p = ctx.parseSchedule(text);
+    assert.equal(ctx.buildSchedule(p.sessions, p.days), text);
+  }
+  for (const text of ['Thứ Bảy 09:00, 16/01', 'Tối thứ Ba và thứ Năm', 'Tối Chủ nhật, Thứ 7', 'Tối ']) assert.equal(ctx.parseSchedule(text), null, text);
 });

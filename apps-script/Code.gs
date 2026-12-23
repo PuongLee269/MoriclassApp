@@ -6,18 +6,19 @@
  * Không có API công khai. Mọi hàm đọc và ghi đều kiểm tra chủ lớp ở phía máy chủ.
  * App chỉ ghi cột I đến M của một dòng, xác định theo id. Không đụng cột A đến H và N đến P.
  * Cột N đến P của DangKy chỉ đọc, thiếu vẫn chạy.
- * Tab Workshop (A đến G) và CaiDat (tài khoản nhận tiền) do chủ lớp sửa ngay trong app; không có xóa.
+ * Tab Workshop (A đến H) và CaiDat (tài khoản nhận tiền) do chủ lớp sửa ngay trong app; không có xóa.
  * Thư xác nhận chỉ gửi khi chủ lớp bấm nút, tới email đọc từ Trang tính.
  */
 var HEADERS = ['id', 'createdAt', 'name', 'phone', 'email', 'workshop', 'preferredContact', 'message', 'status', 'note', 'contactLog', 'confirmedAt', 'updatedAt'];
 var EXTRA_HEADERS = ['intent', 'amount', 'paidClaimedAt']; // cột N đến P, website ghi
 var SHEET_NAME = 'DangKy';
 var WORKSHOP_SHEET_NAME = 'Workshop';
-var WORKSHOP_HEADERS = ['code', 'title', 'schedule', 'price', 'capacity', 'open', 'description'];
+var WORKSHOP_HEADERS = ['code', 'title', 'schedule', 'price', 'capacity', 'open', 'description', 'location'];
 var WORKSHOP_CODE_PATTERN = /^[A-Za-z0-9_-]{1,20}$/;
 var RESERVED_CODE = 'f2'; // form F2 cũ
 var TITLE_MAX = 200;
 var DESCRIPTION_MAX = 2000;
+var LOCATION_MAX = 200;
 var BANK_SHEET_NAME = 'CaiDat';
 var BANK_KEYS = { name: 'bank_name', account: 'bank_account', holder: 'bank_holder' };
 var BANK_ACCOUNT_PATTERN = /^[0-9A-Za-z .-]{1,34}$/;
@@ -166,7 +167,7 @@ function apiSendConfirmation(payload) {
 
 /**
  * Thêm hoặc sửa một workshop. Không có xóa, không đổi mã.
- * payload: { mode: 'create'|'update', code, title, schedule, price, capacity, open, description, expectedVersion? }
+ * payload: { mode: 'create'|'update', code, title, schedule, price, capacity, open, description, location, expectedVersion? }
  * expectedVersion là bản trình duyệt đã đọc; khác bản hiện tại thì báo xung đột, không ghi.
  */
 function apiSaveWorkshop(payload) {
@@ -182,7 +183,7 @@ function apiSaveWorkshop(payload) {
     var sheet = openWorkshopSheet_(book);
     var last = sheet.getLastRow();
     var codes = last < 2 ? [] : sheet.getRange(2, 1, last - 1, 1).getDisplayValues().map(function (r) { return String(r[0]).trim(); });
-    var values = [req.code, req.title, req.schedule, req.price, req.capacity, req.open ? 'yes' : 'no', req.description];
+    var values = [req.code, req.title, req.schedule, req.price, req.capacity, req.open ? 'yes' : 'no', req.description, req.location];
 
     if (req.mode === 'create') {
       var taken = codes.some(function (c) { return c.toLowerCase() === req.code.toLowerCase(); });
@@ -276,6 +277,8 @@ function writeText_(sheet, rowNumber, column, values) {
 /** Mở tab Workshop để ghi: tạo tab hoặc tiêu đề còn thiếu, dừng nếu tiêu đề lạ. */
 function openWorkshopSheet_(book) {
   var sheet = book.getSheetByName(WORKSHOP_SHEET_NAME) || book.insertSheet(WORKSHOP_SHEET_NAME);
+  var missingColumns = WORKSHOP_HEADERS.length - sheet.getMaxColumns();
+  if (missingColumns > 0) sheet.insertColumnsAfter(sheet.getMaxColumns(), missingColumns);
   var last = sheet.getLastRow();
   var cells = last ? sheet.getRange(1, 1, last, WORKSHOP_HEADERS.length).getDisplayValues() : [];
   var missing = [];
@@ -330,7 +333,7 @@ function validateWorkshop_(p) {
   if (typeof p.code !== 'string' || !WORKSHOP_CODE_PATTERN.test(p.code)) return null;
   if (typeof p.open !== 'boolean') return null;
   var req = { mode: p.mode, code: p.code, open: p.open };
-  var limits = { title: TITLE_MAX, schedule: TITLE_MAX, description: DESCRIPTION_MAX };
+  var limits = { title: TITLE_MAX, schedule: TITLE_MAX, description: DESCRIPTION_MAX, location: LOCATION_MAX };
   var names = Object.keys(limits);
   for (var i = 0; i < names.length; i++) {
     var text = cleanText_(p[names[i]], names[i] === 'description');
@@ -379,7 +382,7 @@ function writeApp_(sheet, rowNumber, before, next) {
   return after;
 }
 
-/** Thư văn bản thuần: tên, workshop, lịch, số tiền. */
+/** Thư văn bản thuần: tên, workshop, lịch, địa điểm, số tiền. */
 function buildMail_(row, workshops) {
   var found = workshops.filter(function (w) { return w.code === row.workshop; })[0];
   var title = (found && found.title) || (row.workshop === 'F2' ? 'Lớp F2' : row.workshop) || 'lớp học';
@@ -393,6 +396,8 @@ function buildMail_(row, workshops) {
     'Workshop: ' + oneLine(title),
     'Lịch học: ' + (oneLine((found && found.schedule) || '') || 'ME.MORI sẽ báo bạn sau')
   ];
+  var location = oneLine((found && found.location) || '');
+  if (location) lines.push('Địa điểm: ' + location);
   if (amount) lines.push('Số tiền: ' + String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' đ');
   lines.push('', 'Nếu cần hỗ trợ, bạn trả lời thư này nhé.', '', 'ME.MORI Class', 'https://moriclass.com');
   return { subject: 'Xác nhận đăng ký: ' + oneLine(title), body: lines.join('\n') };
@@ -508,7 +513,7 @@ function readWorkshops_(book) {
       var text = function (h) { return col[h] < 0 ? '' : String(shown[i][col[h]]).trim(); };
       var num = function (h) { return col[h] < 0 ? '' : money_(values[i][col[h]], shown[i][col[h]]); };
       if (!WORKSHOP_CODE_PATTERN.test(text('code'))) continue;
-      list.push({ code: text('code'), title: text('title'), schedule: text('schedule'), price: num('price'), capacity: num('capacity'), open: text('open').toLowerCase() === 'yes', description: text('description'),
+      list.push({ code: text('code'), title: text('title'), schedule: text('schedule'), price: num('price'), capacity: num('capacity'), open: text('open').toLowerCase() === 'yes', description: text('description'), location: text('location'),
         version: JSON.stringify(WORKSHOP_HEADERS.map(function (h) { return col[h] < 0 ? '' : String(shown[i][col[h]]); })) });
     }
     return list;

@@ -16,7 +16,7 @@ Chủ lớp liên hệ học viên qua Zalo, điện thoại hoặc email, ghi n
 
 ## Thư xác nhận
 
-Nút **Xác nhận & gửi thư** trong chi tiết đăng ký hỏi lại, rồi máy chủ đặt `confirmed` và gửi thư (tên, workshop, lịch, số tiền) tới email **đọc từ Trang tính**. Gửi thành công thì nhật ký thêm dòng `Đã gửi thư xác nhận đến <email>`; dòng này chặn gửi lại, trừ khi chủ lớp bấm **Gửi lại** và xác nhận. Gửi lỗi thì đăng ký vẫn là `confirmed`, app báo chưa gửi và không ghi dòng đã gửi. Không có email hợp lệ thì nút bị vô hiệu. Số tiền lấy từ cột O, nếu trống thì lấy giá hiện tại của workshop.
+Nút **Xác nhận & gửi thư** trong chi tiết đăng ký hỏi lại, rồi máy chủ đặt `confirmed` và gửi thư (tên, workshop, lịch, địa điểm, số tiền) tới email **đọc từ Trang tính**. Gửi thành công thì nhật ký thêm dòng `Đã gửi thư xác nhận đến <email>`; dòng này chặn gửi lại, trừ khi chủ lớp bấm **Gửi lại** và xác nhận. Gửi lỗi thì đăng ký vẫn là `confirmed`, app báo chưa gửi và không ghi dòng đã gửi. Không có email hợp lệ thì nút bị vô hiệu. Số tiền lấy từ cột O, nếu trống thì lấy giá hiện tại của workshop.
 
 ## Cấu trúc repo
 
@@ -70,7 +70,7 @@ Chọn định dạng này vì đọc được ngay trong Trang tính và nối 
 
 Chủ lớp cài đặt ngay trong app, không cần mở Trang tính.
 
-- Tab `Workshop`, hàng 1: `code | title | schedule | price | capacity | open | description`. `open` là `yes` hoặc `no`. Giá và sức chứa là số nguyên không âm hoặc để trống (sức chứa trống là không giới hạn).
+- Tab `Workshop`, hàng 1: `code | title | schedule | price | capacity | open | description | location`. Cột H `location` (địa điểm) được app tự thêm khi còn trống, tab cũ 7 cột vẫn đọc được. Lịch học chọn bằng nút buổi và thứ (ví dụ `Tối Thứ 7, Chủ nhật`), giá và địa điểm có nút điền sẵn. `open` là `yes` hoặc `no`. Giá và sức chứa là số nguyên không âm hoặc để trống (sức chứa trống là không giới hạn).
 - Thêm, sửa, công tắc Mở/Tạm đóng, chép link `https://moriclass.com/dangky-workshop.html?w=<code>`. Không có xóa. Không mở được khi thiếu tên.
 - Mã tự gợi ý từ tên (không dấu, viết hoa), khớp `^[A-Za-z0-9_-]{1,20}$`, không trùng (không phân biệt hoa thường), không tạo `F2`, không đổi sau khi tạo.
 - Tab `CaiDat`, cột A khóa (`bank_name`, `bank_account`, `bank_holder`), cột B giá trị. Số tài khoản lưu dạng văn bản (giữ số 0 đầu), app hỏi lại trước khi lưu. **Ảnh QR trên web là ảnh cố định, đổi tài khoản thì phải thay ảnh QR.**
