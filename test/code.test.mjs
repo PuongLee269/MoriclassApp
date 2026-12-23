@@ -50,7 +50,8 @@ function makeSheet(rows, { header = HEADERS } = {}) {
   return { sheet, writes, snapshot, cells, get, setLastRow: (n) => { lastRow = n; } };
 }
 
-function load({ sheetState, email = OWNER, props, lockFails = false, mutateOnWrite } = {}) {
+function load({ sheetState, email = OWNER, props, lockFails = false, mutateOnWrite, workshopState, mailFails = false, onSend } = {}) {
+  const mails = [];
   const properties = props || { SPREADSHEET_ID: 'sheet-1', OWNER_EMAIL: OWNER };
   const logs = [];
   const ctx = {
@@ -58,7 +59,8 @@ function load({ sheetState, email = OWNER, props, lockFails = false, mutateOnWri
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k in properties ? properties[k] : null) }) },
     Session: { getActiveUser: () => ({ getEmail: () => email }) },
     LockService: { getScriptLock: () => ({ waitLock() { if (lockFails) throw new Error('timeout'); }, releaseLock() {} }) },
-    SpreadsheetApp: { openById: () => ({ getSheetByName: (n) => (n === 'DangKy' ? sheetState.sheet : null) }), flush() {} },
+    SpreadsheetApp: { openById: () => ({ getSheetByName: (n) => (n === 'DangKy' ? sheetState.sheet : n === 'Workshop' && workshopState ? workshopState.sheet : null) }), flush() {} },
+    MailApp: { sendEmail(m) { if (mailFails) throw new Error('quota'); mails.push({ ...m }); if (onSend) onSend(); } },
     HtmlService: { createHtmlOutput: (h) => ({ html: h }), createHtmlOutputFromFile: (f) => ({ file: f, setTitle() { return this; }, addMetaTag() { return this; } }) },
     Utilities: {
       formatDate(d, tz, fmt) {
@@ -77,7 +79,7 @@ function load({ sheetState, email = OWNER, props, lockFails = false, mutateOnWri
   }
   vm.createContext(ctx);
   vm.runInContext(CODE, ctx);
-  return { ctx, logs };
+  return { ctx, logs, mails };
 }
 
 const reg = (n, over = {}) => ({
@@ -259,4 +261,93 @@ test('nhật ký lỗi không chứa dữ liệu học viên', () => {
   const { ctx, logs } = load({ sheetState: s });
   assert.equal(ctx.apiLoad().error, 'server_error');
   assert.ok(logs.every((l) => !/Học viên|0900/.test(l)));
+});
+
+/* ---------- Workshop và thư xác nhận ---------- */
+
+const FULL = [...HEADERS, 'intent', 'amount', 'paidClaimedAt'];
+const fullRow = (o) => FULL.map((h) => (h in o ? o[h] : ''));
+const workshops = () => makeSheet([['AI-1', 'Video AI', 'Thứ Bảy 09:00', '990.000', 12, 'yes', '']], { header: ['code', 'title', 'schedule', 'price', 'capacity', 'open', 'description'] });
+const buyer = (over = {}) => fullRow(reg(2, { workshop: 'AI-1', email: 'hv@example.com', intent: 'register', amount: 890000, paidClaimedAt: '2026-11-15T09:00:00+07:00', ...over }));
+const setup = (over = {}, opts = {}) => {
+  const s = makeSheet([buyer(over)], { header: FULL });
+  return { s, ...load({ sheetState: s, workshopState: workshops(), ...opts }) };
+};
+const send = (ctx, over = {}) => ctx.apiSendConfirmation({ id: 'DK0002', expectedUpdatedAt: '', ...over });
+const appAtoH = (s) => JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8, 14, 15, 16].map((c) => s.get(2, c).v));
+
+test('đọc cột N đến P và tab Workshop', () => {
+  const { ctx } = setup();
+  const { data } = ctx.apiLoad();
+  assert.equal(data.rows[0].intent, 'register');
+  assert.equal(data.rows[0].amount, '890000');
+  assert.equal(data.rows[0].paidClaimedAt, '2026-11-15T09:00:00+07:00');
+  assert.deepEqual(JSON.parse(JSON.stringify(data.workshops)), [{ code: 'AI-1', title: 'Video AI', schedule: 'Thứ Bảy 09:00', price: '990000', capacity: '12', open: true }]);
+});
+
+test('thiếu cột N đến P và tab Workshop vẫn chạy', () => {
+  const { data, ok } = load({ sheetState: fixture() }).ctx.apiLoad();
+  assert.equal(ok, true);
+  assert.equal(data.rows[0].intent, '');
+  assert.equal(data.rows[0].amount, '');
+  assert.equal(data.workshops.length, 0);
+});
+
+test('gửi thư: đặt confirmed, gửi tới email trong Trang tính, ghi nhật ký, chỉ đổi I đến M', () => {
+  const { s, ctx, mails } = setup();
+  const before = appAtoH(s);
+  const r = send(ctx, { email: 'ke-gian@example.com', amount: 1 });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].to, 'hv@example.com');
+  for (const part of ['Học viên 2', 'Video AI', 'Thứ Bảy 09:00', '890.000 đ']) assert.ok(mails[0].body.includes(part), part);
+  assert.equal(r.row.status, 'confirmed');
+  assert.match(r.row.contactLog, /Đã gửi thư xác nhận đến hv@example\.com$/);
+  assert.equal(appAtoH(s), before);
+  assert.ok(s.writes.every((w) => w.c === 9 && w.nc === 5));
+});
+
+test('không tự gửi lại, chỉ gửi lại khi resend === true', () => {
+  const { ctx, mails } = setup();
+  const first = send(ctx);
+  const again = send(ctx, { expectedUpdatedAt: first.row.updatedAt });
+  assert.equal(again.error, 'already_sent');
+  assert.equal(send(ctx, { expectedUpdatedAt: first.row.updatedAt, resend: 'yes' }).error, 'already_sent');
+  assert.equal(mails.length, 1);
+  assert.equal(send(ctx, { expectedUpdatedAt: first.row.updatedAt, resend: true }).ok, true);
+  assert.equal(mails.length, 2);
+});
+
+test('gửi lỗi: báo mail_failed và không ghi là đã gửi', () => {
+  const { ctx, logs } = setup({}, { mailFails: true });
+  const r = send(ctx);
+  assert.equal(r.error, 'mail_failed');
+  assert.equal(r.row.status, 'confirmed');
+  assert.doesNotMatch(r.row.contactLog, /Đã gửi thư/);
+  assert.ok(logs.every((l) => !l.includes('hv@example.com')));
+});
+
+test('gửi được nhưng không ghi được nhật ký: báo sent_not_logged', () => {
+  const s = makeSheet([buyer()], { header: FULL });
+  const { ctx, mails } = load({ sheetState: s, onSend: () => { s.sheet.getRange = () => { throw new Error('down'); }; } });
+  assert.equal(send(ctx).error, 'sent_not_logged');
+  assert.equal(mails.length, 1);
+});
+
+test('không gửi khi: không phải chủ lớp, thiếu email, nhiều địa chỉ, đã hủy, xung đột, bận', () => {
+  const cases = [
+    [{}, { email: 'x@y.com' }, 'forbidden'],
+    [{ email: '' }, {}, 'no_email'],
+    [{ email: 'a@b.com, c@d.com' }, {}, 'no_email'],
+    [{ status: 'cancelled' }, {}, 'cancelled_row'],
+    [{ updatedAt: '2026-11-15T10:00:00+07:00' }, {}, 'conflict'],
+    [{}, { lockFails: true }, 'busy'],
+  ];
+  for (const [over, opts, error] of cases) {
+    const { s, ctx, mails } = setup(over, opts);
+    const before = s.snapshot();
+    assert.equal(send(ctx).error, error);
+    assert.equal(mails.length, 0);
+    assert.equal(s.snapshot(), before);
+  }
 });

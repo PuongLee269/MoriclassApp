@@ -8,10 +8,15 @@ App quản lý đăng ký cho ME.MORI Class (moriclass.com). Một người dùn
 Form moriclass.com ─▶ Apps Script nhận đăng ký (đã có, ở repo website)
                          ├─ thêm dòng vào Google Trang tính, tab DangKy (status = new)
                          └─ gửi email báo cho chủ lớp
-App này (Apps Script riêng, chỉ chủ lớp) ─▶ đọc tab DangKy, cập nhật cột I đến M
+App này (Apps Script riêng, chỉ chủ lớp) ─▶ đọc tab DangKy và Workshop, cập nhật cột I đến M,
+                                              gửi thư xác nhận khi chủ lớp bấm nút
 ```
 
-Chủ lớp liên hệ học viên qua Zalo, điện thoại hoặc email, ghi nhật ký tư vấn, rồi xác nhận thủ công. Không có thanh toán trực tuyến, không đối soát ngân hàng.
+Chủ lớp liên hệ học viên qua Zalo, điện thoại hoặc email, ghi nhật ký tư vấn, rồi xác nhận thủ công. Không có thanh toán trực tuyến, không đối soát ngân hàng: nhãn "Khách báo đã chuyển khoản" chỉ là khách tự báo, chủ lớp phải tự kiểm tra tài khoản.
+
+## Thư xác nhận
+
+Nút **Xác nhận & gửi thư** trong chi tiết đăng ký hỏi lại, rồi máy chủ đặt `confirmed` và gửi thư (tên, workshop, lịch, số tiền) tới email **đọc từ Trang tính**. Gửi thành công thì nhật ký thêm dòng `Đã gửi thư xác nhận đến <email>`; dòng này chặn gửi lại, trừ khi chủ lớp bấm **Gửi lại** và xác nhận. Gửi lỗi thì đăng ký vẫn là `confirmed`, app báo chưa gửi và không ghi dòng đã gửi. Không có email hợp lệ thì nút bị vô hiệu. Số tiền lấy từ cột O, nếu trống thì lấy giá hiện tại của workshop.
 
 ## Cấu trúc repo
 
@@ -31,9 +36,10 @@ Hàng 1, cột A đến M, đúng thứ tự (app dừng lại nếu tiêu đề
 `id | createdAt | name | phone | email | workshop | preferredContact | message | status | note | contactLog | confirmedAt | updatedAt`
 
 - Website ghi A đến H và đặt `status` = `new`. **App không bao giờ sửa A đến H.**
+- Cột N đến P (`intent | amount | paidClaimedAt`) do website ghi, app chỉ đọc. Thiếu cột hoặc ô trống vẫn chạy; cột chỉ được đọc khi tiêu đề đúng tên.
 - App chỉ ghi I đến M của đúng một dòng, tìm theo `id`: `status`, `note`, `contactLog`, `confirmedAt`, `updatedAt`.
 - Trạng thái hợp lệ: `new`, `contacted`, `confirmed`, `cancelled`.
-- Form hiện đăng ký cho lớp F2 (`workshop = F2`). App hiện mã lạ nguyên văn, không tự đặt tên.
+- Tên workshop lấy từ tab `Workshop`. Mã không có trong tab thì hiện nguyên văn (riêng `F2` hiện "Lớp F2").
 - Cột `phone` là văn bản thuần nên giữ số 0 đầu. App đọc theo giá trị hiển thị.
 - Bốn dòng `[KIỂM TRA HỆ THỐNG]` (DK0001 đến DK0004) vẫn hiện trong danh sách, có nhãn "Kiểm tra", nhưng **không tính vào thống kê**. Không có thao tác xóa trong app.
 
@@ -53,22 +59,18 @@ Chọn định dạng này vì đọc được ngay trong Trang tính và nối 
 ## Bảo mật
 
 - Không có API công khai. App là một Apps Script **riêng**, triển khai `Execute as: Me`, `Who has access: Only myself`.
-- Mọi hàm đọc và ghi (`apiLoad`, `apiUpdate`) kiểm tra ở máy chủ: email người dùng phải trùng `OWNER_EMAIL`. Thiếu cấu hình hoặc không xác định được email thì từ chối. Ẩn nút ở giao diện không phải là biện pháp bảo vệ.
+- Mọi hàm đọc và ghi (`apiLoad`, `apiUpdate`, `apiSendConfirmation`) kiểm tra ở máy chủ: email người dùng phải trùng `OWNER_EMAIL`. Thiếu cấu hình hoặc không xác định được email thì từ chối. Ẩn nút ở giao diện không phải là biện pháp bảo vệ.
 - Cấu hình (`SPREADSHEET_ID`, `OWNER_EMAIL`) nằm trong Script Properties, không trong mã.
 - Ghi: dùng `LockService`, tìm dòng theo `id` và kiểm tra lại `id` ngay trước khi ghi, so `updatedAt` để phát hiện hai phiên ghi chồng nhau (trả lỗi xung đột kèm bản mới nhất, không ghi đè), ép ô ghi về định dạng văn bản thuần để `=...` không thành công thức, rồi đọc lại để xác nhận A đến H không đổi và I đến M đúng giá trị.
 - Nội dung do học viên nhập luôn được escape khi hiển thị.
-- App không gửi email, không đụng endpoint nhận đăng ký công khai.
+- App chỉ gửi email khi chủ lớp bấm nút xác nhận (quyền `script.send_mail`), không đụng endpoint nhận đăng ký công khai.
 - Lưu ý: hai Apps Script khác nhau không dùng chung khóa. Website chỉ thêm dòng ở cuối, app chỉ ghi vào một dòng đã có, và app kiểm tra lại `id` trước khi ghi, nên hai bên không đè nhau.
 
-## Chưa làm: lịch học và số chỗ trống
+## Màn "Lịch học": tab `Workshop`
 
-Tab `DangKy` không có buổi học, sức chứa hay quan hệ học viên với buổi. Vì vậy màn "Lịch học" hiện trạng thái trống và app không tính chỗ còn trống. Đề xuất (chưa tạo, cần chủ lớp đồng ý):
-
-- Tab `BuoiHoc`: `sessionId | workshop | startAt | endAt | room | capacity`.
-- Tab `GhiDanh`: `registrationId | sessionId | confirmedAt`, do app ghi khi xác nhận. Tách riêng để không đổi tiêu đề `DangKy` (script website kiểm tra nghiêm 13 cột).
-- Số chỗ đã giữ chỉ đếm các dòng `GhiDanh` có đăng ký đang `confirmed`, không đếm `new`.
+Hàng 1: `code | title | schedule | price | capacity | open | description`. Chủ lớp tự sửa trong Trang tính, app chỉ đọc. Mỗi workshop hiện lịch, giá, số đã xác nhận trên sức chứa (không tính dòng kiểm tra) và nút chép link `https://moriclass.com/dangky-workshop.html?w=<code>`. Chưa có tab thì màn này trống, phần còn lại vẫn chạy. Chưa quản lý từng buổi học.
 
 ## Kiểm thử
 
-- `node --test test/code.test.mjs`: 19 kiểm thử logic với Trang tính giả (quyền, đọc, chuyển trạng thái, A đến H không đổi, xung đột, công thức, nhật ký, đầu vào sai). Đây là mô phỏng dịch vụ Google, **không thay thế** kiểm tra trên Trang tính thật.
+- `node --test test/code.test.mjs`: kiểm thử logic với Trang tính và MailApp giả (quyền, đọc, chuyển trạng thái, A đến H không đổi, xung đột, công thức, nhật ký, đầu vào sai, cột N đến P, tab Workshop, thư xác nhận). Đây là mô phỏng dịch vụ Google, **không thay thế** kiểm tra trên Trang tính thật.
 - Danh sách kiểm tra trên Trang tính thật: `docs/DEPLOY.md`.

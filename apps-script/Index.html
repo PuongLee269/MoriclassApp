@@ -138,11 +138,12 @@ textarea{width:100%;border:1px solid var(--line);background:var(--bg);border-rad
   .app{display:block}.side{display:none}
   main{padding:20px max(16px,env(safe-area-inset-right,0px)) 96px max(16px,env(safe-area-inset-left,0px))}
   h1{font-size:24px}
-  .tabbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--panel);border-top:1px solid var(--line);padding:6px max(6px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(6px,env(safe-area-inset-left,0px))}
-  .tabbar a{flex:1;text-align:center;padding:8px 2px;font-size:11px;color:var(--mute);text-decoration:none;border-radius:8px;position:relative}
+  .tabbar{display:flex;flex-direction:row;position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--panel);border-top:1px solid var(--line);padding:6px max(6px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(6px,env(safe-area-inset-left,0px))}
+  .tabbar a{flex:1;justify-content:center;text-align:center;padding:8px 2px;font-size:11px;color:var(--mute);text-decoration:none;border-radius:8px;position:relative}
   .tabbar a[aria-current="page"]{color:var(--accent);background:var(--accent-soft)}
   .tabbar .badge{position:absolute;top:0;right:8px;min-width:16px;line-height:16px;font-size:10px;padding:0 4px}
   .week{grid-template-columns:minmax(0,1fr)}.day{min-height:0}
+  .ws-grid{grid-template-columns:minmax(0,1fr)}
   .flow{grid-template-columns:minmax(0,1fr)}
   .stat b{font-size:24px}
   .log li{grid-template-columns:minmax(0,1fr)}
@@ -169,6 +170,13 @@ textarea{width:100%;border:1px solid var(--line);background:var(--bg);border-rad
 textarea{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px;resize:vertical;min-height:64px}
 .field-l{display:block;font-size:12px;color:var(--mute);margin:0 0 4px}
 button[disabled]{opacity:.55;cursor:progress}
+button[data-noemail]{cursor:not-allowed}
+.sel{border:1px solid var(--line);background:var(--panel);border-radius:99px;padding:6px 12px;max-width:100%;min-width:0}
+.tags{display:flex;gap:4px;flex-wrap:wrap;margin-top:3px}
+.ws-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ws{padding:16px;display:flex;flex-direction:column;gap:12px}
+.ws h2{overflow-wrap:anywhere}
+.ws .acts{margin-top:auto}
 @media (max-width:760px){
   .reg{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"who st" "c2 c3"}
   .reg .who{grid-area:who}.reg .c4{grid-area:st;text-align:right}.reg .c2{grid-area:c2}.reg .c3{grid-area:c3;text-align:right}
@@ -198,7 +206,16 @@ var TEST_PREFIX = '[KIỂM TRA HỆ THỐNG]';
 var WORKSHOP_LABEL = { F2: 'Lớp F2' }; // mã lạ hiện nguyên mã, không tự đặt tên
 var ST = { new: ['Mới', 'acc'], contacted: ['Đang tư vấn', 'info'], confirmed: ['Đã xác nhận', 'ok'], cancelled: ['Đã hủy', 'off'] };
 var PREF = { zalo: 'Zalo', phone: 'Điện thoại', email: 'Email' };
+var INTENT = { consult: ['Tư vấn', 'info'], register: ['Đăng ký ngay', 'acc'] };
+var LINK_BASE = 'https://moriclass.com/dangky-workshop.html?w=';
+var SENT_PATTERN = /^(\d{4}-\d\d-\d\d \d\d:\d\d \| )?Đã gửi thư xác nhận/m;
 var ERR = {
+  no_email: 'Đăng ký này không có email hợp lệ trong Trang tính.',
+  already_sent: 'Thư xác nhận đã được gửi trước đó, không gửi lại.',
+  cancelled_row: 'Đăng ký đã hủy, không gửi thư xác nhận.',
+  mail_failed: 'CHƯA gửi được thư. Học viên đã được đặt “Đã xác nhận” nhưng chưa nhận thư. Hãy thử gửi lại.',
+  sent_not_logged: 'Thư ĐÃ gửi nhưng không ghi được vào nhật ký. Đừng gửi lại; hãy mở Trang tính kiểm tra.',
+  mail_unknown: 'Mất kết nối, chưa rõ thư đã gửi hay chưa. Hãy xem nhật ký sau khi tải lại, trước khi gửi lại.',
   forbidden: 'Tài khoản này không có quyền dùng app.',
   conflict: 'Đăng ký vừa được thay đổi ở nơi khác. Đã tải bản mới nhất, hãy kiểm tra rồi lưu lại.',
   busy: 'Hệ thống đang bận, hãy thử lại sau vài giây.',
@@ -225,7 +242,7 @@ function realApi() {
       arg === undefined ? run[fn]() : run[fn](arg);
     });
   }
-  return { load: function () { return call('apiLoad'); }, update: function (p) { return call('apiUpdate', p); } };
+  return { load: function () { return call('apiLoad'); }, update: function (p) { return call('apiUpdate', p); }, send: function (p) { return call('apiSendConfirmation', p); } };
 }
 function demoApi() {
   var T = TEST_PREFIX + ' ';
@@ -235,10 +252,26 @@ function demoApi() {
     mk('DK0002', 'Lê Thu Hà (mẫu)', '0912778004', 'contacted', '2026-11-13T21:08:00+07:00', '', '2026-11-13 22:00 | Gọi, chưa nghe máy. Đã nhắn Zalo.'),
     mk('DK0001', T + 'F2 01', '0900000001', 'new', '2026-11-14T20:41:53+07:00')
   ];
-  function mk(id, name, phone, status, at, msg, log) { return { id: id, createdAt: at, name: name, phone: phone, email: '', workshop: 'F2', preferredContact: 'zalo', message: msg || '', status: status, note: '', contactLog: log || '', confirmedAt: '', updatedAt: '' }; }
+  rows.unshift(
+    Object.assign(mk('DK0006', 'Trần Quốc Bảo (mẫu)', '0987000111', 'new', '2026-11-15T09:30:00+07:00'), { workshop: 'AI-VIDEO', intent: 'register', amount: '990000', paidClaimedAt: '2026-11-15T09:34:00+07:00', email: 'bao@example.com' }),
+    Object.assign(mk('DK0005', 'Phạm Ngọc Lan (mẫu)', '0978000222', 'new', '2026-11-15T08:05:00+07:00'), { workshop: 'AI-VIDEO', intent: 'consult', amount: '990000' })
+  );
+  var workshops = [
+    { code: 'AI-VIDEO', title: 'Workshop làm video bằng AI (mẫu)', schedule: 'Thứ Bảy 09:00, 16/01', price: '990000', capacity: '12', open: true },
+    { code: 'F2', title: 'Lớp F2', schedule: 'Tối thứ Ba và thứ Năm', price: '2500000', capacity: '', open: false }
+  ];
+  function mk(id, name, phone, status, at, msg, log) { return { intent: '', amount: '', paidClaimedAt: '', id: id, createdAt: at, name: name, phone: phone, email: '', workshop: 'F2', preferredContact: 'zalo', message: msg || '', status: status, note: '', contactLog: log || '', confirmedAt: '', updatedAt: '' }; }
   var wait = function (v) { return new Promise(function (r) { setTimeout(function () { r(JSON.parse(JSON.stringify(v))); }, 250); }); };
   return {
-    load: function () { return wait({ ok: true, data: { rows: rows, user: 'demo@local', loadedAt: new Date().toISOString(), sheetName: 'DangKy' } }); },
+    load: function () { return wait({ ok: true, data: { rows: rows, workshops: workshops, user: 'demo@local', loadedAt: new Date().toISOString(), sheetName: 'DangKy' } }); },
+    send: function (p) {
+      var row = rows.filter(function (r) { return r.id === p.id; })[0];
+      if (!row) return wait({ ok: false, error: 'not_found' });
+      var now = new Date().toISOString();
+      row.status = 'confirmed'; row.confirmedAt = now; row.updatedAt = now;
+      row.contactLog = (row.contactLog ? row.contactLog + '\n' : '') + now.slice(0, 10) + ' ' + now.slice(11, 16) + ' | Đã gửi thư xác nhận đến ' + row.email;
+      return wait({ ok: true, row: row, sentTo: row.email });
+    },
     update: function (p) {
       var row = rows.filter(function (r) { return r.id === p.id; })[0];
       if (!row) return wait({ ok: false, error: 'not_found' });
@@ -256,11 +289,22 @@ function demoApi() {
 }
 
 /* ---- Trạng thái ---- */
-var S = { rows: [], user: '', loadedAt: '', loading: true, error: '', filter: 'all', query: '', hideTests: false, openId: '', saving: false };
+var S = { rows: [], workshops: [], ws: 'all', mailMsg: null, user: '', loadedAt: '', loading: true, error: '', filter: 'all', query: '', hideTests: false, openId: '', saving: false };
 var isTest = function (r) { return r.name.indexOf(TEST_PREFIX) === 0; };
 var real = function () { return S.rows.filter(function (r) { return !isTest(r); }); };
 var count = function (st) { return real().filter(function (r) { return r.status === st; }).length; };
-var label = function (r) { return WORKSHOP_LABEL[r.workshop] || r.workshop || '(chưa có lớp)'; };
+var workshop = function (code) { return S.workshops.filter(function (w) { return w.code === code; })[0]; };
+var wsName = function (code) { var w = workshop(code); return (w && w.title) || (Object.prototype.hasOwnProperty.call(WORKSHOP_LABEL, code) && WORKSHOP_LABEL[code]) || code || '(chưa có lớp)'; };
+var label = function (r) { return wsName(r.workshop); };
+var money = function (v) { return v ? String(v).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' đ' : ''; };
+var wasSent = function (r) { return SENT_PATTERN.test(r.contactLog); };
+var hasEmail = function (r) { return /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(String(r.email).trim()); };
+var tags = function (r) {
+  var i = Object.prototype.hasOwnProperty.call(INTENT, r.intent) ? INTENT[r.intent] : null;
+  return (i ? '<span class="pill ' + i[1] + '">' + i[0] + '</span>' : '') +
+    (r.amount ? '<span class="num">' + esc(money(r.amount)) + '</span>' : '') +
+    (r.paidClaimedAt ? '<span class="pill warn">Khách báo đã chuyển khoản</span>' : '');
+};
 var pill = function (s) { var p = ST[s] || [s || '(trống)', 'off']; return '<span class="pill ' + p[1] + '">' + esc(p[0]) + '</span>'; };
 
 /* ---- Thời gian ---- */
@@ -323,14 +367,21 @@ function overview() {
     '<div class="stat"><span>Đã xác nhận</span><b>' + count('confirmed') + '</b><small>' + confirmedMonth + ' trong tháng này</small></div>' +
     '<div class="stat"><span>Tổng đăng ký</span><b>' + real().length + '</b><small>' + count('cancelled') + ' đã hủy</small></div></div>' +
     '<section class="card"><header><h2>Cần liên hệ</h2><a class="btn sm" href="#dang-ky">Xem tất cả</a></header><div class="body">' +
-    (todo.map(function (r) { return '<div class="row" data-reg="' + esc(r.id) + '" style="cursor:pointer"><div class="grow"><div>' + esc(r.name) + '</div><div class="mute">' + esc(label(r)) + ' · ưu tiên ' + esc(PREF[r.preferredContact] || r.preferredContact) + '</div></div>' + waited(r) + '<span class="btn sm">Mở</span></div>'; }).join('') || '<div class="mute" style="padding:16px 0">Không có đăng ký mới nào đang chờ.</div>') +
+    (todo.map(function (r) { return '<div class="row" data-reg="' + esc(r.id) + '" style="cursor:pointer"><div class="grow"><div>' + esc(r.name) + '</div><div class="mute">' + esc(label(r)) + ' · ưu tiên ' + esc(PREF[r.preferredContact] || r.preferredContact) + '</div><div class="tags">' + tags(r) + '</div></div>' + waited(r) + '<span class="btn sm">Mở</span></div>'; }).join('') || '<div class="mute" style="padding:16px 0">Không có đăng ký mới nào đang chờ.</div>') +
     '</div></section>'));
 }
 
 /* ---- Lịch học ---- */
 function schedule() {
-  return head('Lịch học', 'Chưa có dữ liệu') +
-    '<div class="card"><div class="state"><b>Chưa có lịch học trong Trang tính</b>Trang tính hiện chỉ có tab DangKy: chưa có buổi học, sức chứa hay học viên thuộc buổi nào. App chưa hiện lịch tuần và số chỗ trống để tránh số liệu sai. Cần thêm cấu trúc dữ liệu trước, xem README.</div></div>';
+  var cards = S.workshops.map(function (w) {
+    var n = real().filter(function (r) { return r.workshop === w.code && r.status === 'confirmed'; }).length;
+    var cap = Number(w.capacity) || 0, link = LINK_BASE + encodeURIComponent(w.code);
+    return '<section class="card ws"><div><h2>' + esc(w.title || w.code) + '</h2><div class="tags"><span class="mono mute">' + esc(w.code) + '</span><span class="pill ' + (w.open ? 'ok">Đang mở' : 'off">Đã đóng') + '</span></div></div>' +
+      '<dl class="kv"><dt>Lịch</dt><dd>' + esc(w.schedule || 'Chưa có') + '</dd><dt>Giá</dt><dd>' + esc(money(w.price) || 'Chưa có') + '</dd><dt>Đã xác nhận</dt><dd>' + n + (cap ? ' / ' + cap + ' chỗ<div class="bar"><i style="width:' + Math.min(100, Math.round(n / cap * 100)) + '%"></i></div>' : ' (không giới hạn)') + '</dd><dt>Link đăng ký</dt><dd class="mono">' + esc(link) + '</dd></dl>' +
+      '<div class="acts"><button class="btn sm pri" data-copy="' + esc(link) + '">Chép link</button><button class="btn sm" data-ws="' + esc(w.code) + '">Xem đăng ký</button></div></section>';
+  }).join('');
+  return head('Lịch học', 'Workshop lấy từ tab Workshop. Số đã xác nhận không tính dòng kiểm tra.', '<button class="btn" data-reload>Làm mới</button>') +
+    (cards ? '<div class="grid ws-grid">' + cards + '</div>' : loadingOrEmpty() || '<div class="card"><div class="state"><b>Chưa có workshop nào</b>Thêm tab Workshop vào Trang tính (xem docs/DEPLOY.md), rồi bấm Làm mới.</div></div>');
 }
 
 /* ---- Đăng ký ---- */
@@ -339,20 +390,25 @@ function filtered() {
   return S.rows.filter(function (r) {
     if (S.hideTests && isTest(r)) return false;
     if (S.filter !== 'all' && r.status !== S.filter) return false;
+    if (S.ws !== 'all' && r.workshop !== S.ws) return false;
     if (!q) return true;
     return [r.id, r.name, r.email].some(function (v) { return v.toLowerCase().indexOf(q) >= 0; }) || (qd.length >= 3 && digits(r.phone).indexOf(qd) >= 0);
   }).sort(function (a, b) { return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0); });
 }
 function registrations() {
-  var tab = function (k, l) { return '<button class="tab" data-f="' + k + '" aria-pressed="' + (S.filter === k) + '">' + l + (k === 'all' ? '' : ' ' + count(k)) + '</button>'; };
+  var tab = function (k, l) { return '<button class="tab" data-f="' + k + '" aria-pressed="' + (S.filter === k) + '">' + l + (k === 'all' ? '' : ' ' + real().filter(function (r) { return r.status === k && (S.ws === 'all' || r.workshop === S.ws); }).length) + '</button>'; };
+  var codes = S.workshops.map(function (w) { return w.code; });
+  S.rows.forEach(function (r) { if (r.workshop && codes.indexOf(r.workshop) < 0) codes.push(r.workshop); });
+  var wsSelect = '<select class="sel" id="ws" aria-label="Lọc theo workshop"><option value="all">Tất cả workshop</option>' +
+    codes.map(function (c) { return '<option value="' + esc(c) + '"' + (S.ws === c ? ' selected' : '') + '>' + esc(wsName(c)) + '</option>'; }).join('') + '</select>';
   var list = filtered();
   var rows = list.map(function (r) {
     return '<button class="reg ' + (isTest(r) ? 'test' : '') + '" data-reg="' + esc(r.id) + '"><div class="who"><b>' + esc(r.name) + '</b><span class="mute mono">' + esc(fmtPhone(r.phone)) + '</span></div>' +
-      '<div class="c2">' + esc(label(r)) + '<div class="mute">' + esc(PREF[r.preferredContact] || r.preferredContact) + '</div></div>' +
+      '<div class="c2">' + esc(label(r)) + '<div class="mute">' + esc(PREF[r.preferredContact] || r.preferredContact) + '</div><div class="tags">' + tags(r) + '</div></div>' +
       '<div class="c3">' + esc(fmtTime(r.createdAt)) + (r.status === 'new' ? '<div>' + waited(r) + '</div>' : '') + '</div><div class="c4">' + (isTest(r) ? '<span class="pill off">Kiểm tra</span> ' : '') + pill(r.status) + '</div></button>';
   }).join('');
   return head('Đăng ký', 'Từ form trên moriclass.com. Bạn liên hệ tư vấn rồi xác nhận thủ công.', '<button class="btn" data-reload>Làm mới</button>') +
-    '<div class="tools"><input class="search" id="q" type="search" placeholder="Tìm tên, số điện thoại, email, mã…" aria-label="Tìm đăng ký" value="' + esc(S.query) + '"></div>' +
+    '<div class="tools"><input class="search" id="q" type="search" placeholder="Tìm tên, số điện thoại, email, mã…" aria-label="Tìm đăng ký" value="' + esc(S.query) + '">' + wsSelect + '</div>' +
     '<div class="tools"><div class="tabs">' + tab('all', 'Tất cả') + tab('new', 'Mới') + tab('contacted', 'Đang tư vấn') + tab('confirmed', 'Đã xác nhận') + tab('cancelled', 'Đã hủy') +
     '</div><button class="tab" data-hide aria-pressed="' + S.hideTests + '">Ẩn dòng kiểm tra</button></div>' +
     (loadingOrEmpty() || (rows ? '<div class="list">' + rows + '</div>' : '<div class="card"><div class="state"><b>' + (S.rows.length ? 'Không có đăng ký khớp' : 'Chưa có đăng ký nào') + '</b>' + (S.rows.length ? 'Thử đổi bộ lọc hoặc từ khóa.' : 'Đăng ký mới từ website sẽ hiện ở đây.') + '</div></div>'));
@@ -373,13 +429,23 @@ function drawer(id, keep) {
     : r.status === 'contacted' ? btn('danger', 'cancelled', 'Hủy đăng ký') + btn('pri', 'confirmed', 'Xác nhận học viên')
     : r.status === 'confirmed' ? btn('danger', 'cancelled', 'Hủy đăng ký')
     : btn('', 'contacted', 'Mở lại tư vấn');
+  var sent = wasSent(r), mailBtn = '';
+  if (r.status !== 'cancelled') {
+    var mailText = r.status === 'confirmed' ? (sent ? 'Gửi lại thư xác nhận' : 'Gửi thư xác nhận') : (sent ? 'Xác nhận & gửi lại thư' : 'Xác nhận & gửi thư');
+    mailBtn = '<button class="btn ' + (sent ? '' : 'pri') + '" data-mail' + (hasEmail(r) ? dis : ' disabled data-noemail') + '>' + mailText + '</button>';
+    if (r.status === 'contacted') acts = btn('danger', 'cancelled', 'Hủy đăng ký') + btn('', 'confirmed', 'Xác nhận, không gửi thư');
+    else if (r.status === 'new') acts = btn('danger', 'cancelled', 'Hủy đăng ký') + btn('', 'contacted', 'Đã liên hệ');
+  }
+  var mailNote = (S.mailMsg && S.mailMsg.id === r.id ? '<div class="banner ' + (S.mailMsg.bad ? 'bad' : 'warn') + '" role="alert" style="margin:0">' + esc(S.mailMsg.text) + '</div>' : '') +
+    (sent ? '<div class="mute">Đã gửi thư xác nhận, xem nhật ký.</div>' : '') +
+    (r.status !== 'cancelled' && !hasEmail(r) ? '<div class="mute">Không có email hợp lệ nên không gửi được thư xác nhận.</div>' : '');
   var stage = ['new', 'contacted', 'confirmed'].indexOf(r.status);
   var log = parseLog(r.contactLog);
   var phoneHint = d && d.charAt(0) !== '0' && d.length === 9 ? '<div class="mute" style="color:var(--warn)">Số này có 9 chữ số, có thể đã mất số 0 đầu trong Trang tính.</div>' : '';
   $('#layer').innerHTML = '<div class="scrim" data-close></div><aside class="drawer" role="dialog" aria-label="Chi tiết đăng ký">' +
     '<div><span class="mono mute">' + esc(r.id) + ' · ' + esc(fmtTime(r.createdAt)) + '</span><h2>' + esc(r.name) + '</h2><div style="display:flex;gap:8px;align-items:center;margin-top:4px">' + (isTest(r) ? '<span class="pill off">Kiểm tra</span>' : '') + pill(r.status) + (r.status === 'new' ? waited(r) : '') + '</div></div>' +
     (r.status !== 'cancelled' ? '<div class="steps" aria-hidden="true"><i class="on"></i><i class="' + (stage >= 1 ? 'on' : '') + '"></i><i class="' + (stage >= 2 ? 'on' : '') + '"></i></div>' : '') +
-    '<dl class="kv"><dt>Lớp</dt><dd>' + esc(label(r)) + '</dd><dt>Ưu tiên</dt><dd>' + esc(PREF[r.preferredContact] || r.preferredContact) + '</dd>' + (r.confirmedAt ? '<dt>Xác nhận lúc</dt><dd>' + esc(fmtTime(r.confirmedAt)) + '</dd>' : '') + '</dl>' +
+    '<dl class="kv"><dt>Workshop</dt><dd>' + esc(label(r)) + '</dd>' + (Object.prototype.hasOwnProperty.call(INTENT, r.intent) ? '<dt>Loại</dt><dd>' + INTENT[r.intent][0] + '</dd>' : '') + (r.amount ? '<dt>Số tiền</dt><dd>' + esc(money(r.amount)) + '</dd>' : '') + (r.paidClaimedAt ? '<dt>Thanh toán</dt><dd><span class="pill warn">Khách báo đã chuyển khoản</span><div class="mute">' + esc(fmtTime(r.paidClaimedAt)) + ' · hãy tự kiểm tra tài khoản ngân hàng</div></dd>' : '') + '<dt>Ưu tiên</dt><dd>' + esc(PREF[r.preferredContact] || r.preferredContact) + '</dd>' + (r.confirmedAt ? '<dt>Xác nhận lúc</dt><dd>' + esc(fmtTime(r.confirmedAt)) + '</dd>' : '') + '</dl>' +
     (r.message ? '<div class="quote">' + esc(r.message) + '</div>' : '') +
     '<div class="contact"><h2 style="font-size:14px">Liên hệ học viên</h2>' +
     (d ? copyRow('Zalo', fmtPhone(r.phone), r.preferredContact === 'zalo', '<a class="btn sm pri" href="https://zalo.me/' + esc(d) + '" target="_blank" rel="noopener">Mở Zalo</a>') + copyRow('SĐT', fmtPhone(r.phone), r.preferredContact === 'phone') : '') + phoneHint +
@@ -391,7 +457,7 @@ function drawer(id, keep) {
     (log.map(function (l) { return '<li><time>' + esc(l.w) + '</time><span>' + esc(l.t) + '</span></li>'; }).join('') || '<li><span class="mute">Chưa có nhật ký.</span></li>') + '</ul>' +
     '<textarea id="log-input" maxlength="1000" placeholder="Ghi lại nội dung vừa tư vấn…" aria-label="Thêm vào nhật ký" style="margin-top:10px">' + esc(oldLog) + '</textarea>' +
     '<button class="btn sm" style="margin-top:8px" data-addlog' + dis + '>Thêm vào nhật ký</button></div>' +
-    '<div class="acts"><button class="btn" data-close>Đóng</button>' + acts + '</div></aside>';
+    mailNote + '<div class="acts"><button class="btn" data-close>Đóng</button>' + acts + mailBtn + '</div></aside>';
 }
 
 /* ---- Kết nối ---- */
@@ -405,7 +471,7 @@ function connect() {
     '<div class="step"><span class="pill info">Website</span><b>Học viên đăng ký</b><p>Form trên moriclass.com ghi một dòng mới vào Trang tính và gửi email cho bạn.</p></div>' +
     '<div class="step"><span class="pill acc">App</span><b>Đọc từ Trang tính</b><p>Đăng ký hiện ở đây với trạng thái “Mới”. App chỉ ghi cột trạng thái, ghi chú, nhật ký.</p></div>' +
     '<div class="step"><span class="pill info">Bạn</span><b>Liên hệ tư vấn</b><p>Gọi, nhắn Zalo hoặc gửi email, ghi lại nội dung tư vấn.</p></div>' +
-    '<div class="step"><span class="pill ok">Bạn</span><b>Xác nhận thủ công</b><p>Chốt xong thì bấm “Xác nhận học viên”. App ghi giờ xác nhận.</p></div></div></section>';
+    '<div class="step"><span class="pill ok">Bạn</span><b>Xác nhận thủ công</b><p>Chốt xong (và đã thấy tiền vào) thì bấm “Xác nhận &amp; gửi thư”. App ghi giờ xác nhận và gửi thư cho học viên.</p></div></div></section>';
 }
 
 /* ---- Tải và lưu ---- */
@@ -417,7 +483,7 @@ function load(quiet) {
   return api.load().then(function (res) {
     S.loading = false;
     if (!res || !res.ok) { S.error = (res && res.error) || 'server_error'; }
-    else { S.rows = res.data.rows; S.user = res.data.user; S.loadedAt = res.data.loadedAt; }
+    else { S.rows = res.data.rows; S.workshops = res.data.workshops || []; S.user = res.data.user; S.loadedAt = res.data.loadedAt; }
     refresh();
   }, function () { S.loading = false; S.error = 'network'; refresh(); });
 }
@@ -435,6 +501,24 @@ function save(patch, okMsg) {
     refresh();
   }, function () { S.saving = false; toast(ERR.network); drawer(r.id, true); });
 }
+function sendMail() {
+  var r = S.rows.filter(function (x) { return x.id === S.openId; })[0];
+  if (!r || S.saving || !hasEmail(r)) return;
+  var sent = wasSent(r), w = workshop(r.workshop), amount = r.amount || (w && w.price);
+  var ask = (sent ? 'Thư xác nhận ĐÃ được gửi trước đó. GỬI LẠI?' : 'Xác nhận học viên và gửi thư?') +
+    '\n\nNgười nhận: ' + r.email + '\nTên: ' + r.name + '\nWorkshop: ' + label(r) +
+    '\nLịch: ' + ((w && w.schedule) || 'sẽ báo sau') + (amount ? '\nSố tiền: ' + money(amount) : '');
+  if (!window.confirm(ask)) return;
+  S.saving = true; S.mailMsg = null; drawer(r.id, true);
+  var fail = function (code) { var text = ERR[code] || ERR.server_error; S.mailMsg = { id: r.id, text: text, bad: true }; toast(text); };
+  api.send({ id: r.id, expectedUpdatedAt: r.updatedAt, resend: sent }).then(function (res) {
+    S.saving = false;
+    if (res && res.row) apply(res.row);
+    if (res && res.ok) toast('Đã gửi thư xác nhận đến ' + res.sentTo);
+    else fail((res && res.error) || 'server_error');
+    refresh();
+  }, function () { S.saving = false; fail('mail_unknown'); load(true); });
+}
 function copyText(v) {
   var done = function () { toast('Đã chép ' + v); };
   var fallback = function () { var t = document.createElement('textarea'); t.value = v; t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select(); var ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; } t.remove(); ok ? done() : toast('Không chép được, hãy chọn và chép thủ công'); };
@@ -444,7 +528,9 @@ function copyText(v) {
 /* ---- Sự kiện ---- */
 document.addEventListener('click', function (e) {
   var t = e.target;
-  var reg = t.closest('[data-reg]'); if (reg) { drawer(reg.dataset.reg); return; }
+  var reg = t.closest('[data-reg]'); if (reg) { S.mailMsg = null; drawer(reg.dataset.reg); return; }
+  if (t.closest('[data-mail]')) { sendMail(); return; }
+  var ws = t.closest('[data-ws]'); if (ws) { S.ws = ws.dataset.ws; S.filter = 'all'; location.hash = '#dang-ky'; return; }
   var f = t.closest('[data-f]'); if (f) { S.filter = f.dataset.f; render(); return; }
   if (t.closest('[data-hide]')) { S.hideTests = !S.hideTests; render(); return; }
   if (t.closest('[data-reload]')) { load(); return; }
@@ -455,6 +541,7 @@ document.addEventListener('click', function (e) {
   if (t.closest('[data-close]')) { S.openId = ''; $('#layer').innerHTML = ''; }
 });
 document.addEventListener('input', function (e) { if (e.target.id === 'q') { S.query = e.target.value; var p = e.target.selectionStart; render(); var q = $('#q'); if (q) { q.focus(); q.setSelectionRange(p, p); } } });
+document.addEventListener('change', function (e) { if (e.target.id === 'ws') { S.ws = e.target.value; render(); } });
 document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { S.openId = ''; $('#layer').innerHTML = ''; } });
 document.addEventListener('visibilitychange', function () { if (!document.hidden && !S.saving && !S.openId && Date.now() - Date.parse(S.loadedAt || 0) > 60000) load(true); });
 $('#theme').addEventListener('click', function () { var r = document.documentElement; var dark = r.dataset.theme ? r.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; r.dataset.theme = dark ? 'light' : 'dark'; });

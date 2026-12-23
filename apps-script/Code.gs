@@ -4,10 +4,21 @@
  *   SPREADSHEET_ID  ID Trang tính nhận đăng ký
  *   OWNER_EMAIL     email tài khoản chủ lớp, duy nhất được đọc và ghi
  * Không có API công khai. Mọi hàm đọc và ghi đều kiểm tra chủ lớp ở phía máy chủ.
- * App chỉ ghi cột I đến M của một dòng, xác định theo id. Không đụng cột A đến H.
+ * App chỉ ghi cột I đến M của một dòng, xác định theo id. Không đụng cột A đến H và N đến P.
+ * Cột N đến P của DangKy và tab Workshop chỉ đọc, thiếu vẫn chạy.
+ * Thư xác nhận chỉ gửi khi chủ lớp bấm nút, tới email đọc từ Trang tính.
  */
 var HEADERS = ['id', 'createdAt', 'name', 'phone', 'email', 'workshop', 'preferredContact', 'message', 'status', 'note', 'contactLog', 'confirmedAt', 'updatedAt'];
+var EXTRA_HEADERS = ['intent', 'amount', 'paidClaimedAt']; // cột N đến P, website ghi
 var SHEET_NAME = 'DangKy';
+var WORKSHOP_SHEET_NAME = 'Workshop';
+var WORKSHOP_HEADERS = ['code', 'title', 'schedule', 'price', 'capacity', 'open', 'description'];
+var WORKSHOP_CODE_PATTERN = /^[A-Za-z0-9_-]{1,20}$/;
+var EMAIL_PATTERN = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/; // đúng một địa chỉ
+var SENT_MARK = 'Đã gửi thư xác nhận';
+var SENT_PATTERN = /^(\d{4}-\d\d-\d\d \d\d:\d\d \| )?Đã gửi thư xác nhận/m;
+var LOG_RESERVE = 600; // chừa chỗ cho dòng đổi trạng thái và dòng đã gửi thư
+var SENDER_NAME = 'ME.MORI Class';
 var STATUSES = ['new', 'contacted', 'confirmed', 'cancelled'];
 var STATUS_LABEL = { new: 'Mới', contacted: 'Đang tư vấn', confirmed: 'Đã xác nhận', cancelled: 'Đã hủy' };
 var TZ = 'Asia/Ho_Chi_Minh';
@@ -35,8 +46,9 @@ function apiLoad() {
   var user = currentUser_();
   if (!user.allowed) return fail_('forbidden');
   try {
-    var sheet = openSheet_();
-    return { ok: true, data: { rows: readAllRows_(sheet), user: user.email, loadedAt: nowIso_(), sheetName: SHEET_NAME } };
+    var book = openBook_();
+    var sheet = openSheet_(book);
+    return { ok: true, data: { rows: readAllRows_(sheet), workshops: readWorkshops_(book), user: user.email, loadedAt: nowIso_(), sheetName: SHEET_NAME } };
   } catch (err) {
     return failFrom_(err, 'apiLoad');
   }
@@ -59,7 +71,7 @@ function apiUpdate(payload) {
     return fail_('busy');
   }
   try {
-    var sheet = openSheet_();
+    var sheet = openSheet_(openBook_());
     var rowNumber = findRowNumber_(sheet, req.id);
     if (!rowNumber) return fail_('not_found');
 
@@ -71,26 +83,112 @@ function apiUpdate(payload) {
     if (!next) return { ok: true, unchanged: true, row: before };
     if (next.error) return fail_(next.error);
 
-    var target = sheet.getRange(rowNumber, FIRST_APP_COL, 1, APP_COLS);
-    target.setNumberFormat('@');
-    var values = [next.status, next.note, next.contactLog, next.confirmedAt, next.updatedAt];
-    // setValues vẫn phân tích dấu '=' trong ô có định dạng văn bản.
-    target.setValues([values.map(function (value) {
-      return /^[=']/.test(value) ? "'" + value : value;
-    })]);
-    SpreadsheetApp.flush();
-
-    var after = readRow_(sheet, rowNumber);
-    if (!verifyWrite_(before, after, next, target)) {
-      console.error('apiUpdate verification failed');
-      return fail_('verify_failed');
-    }
-    return { ok: true, row: after };
+    var after = writeApp_(sheet, rowNumber, before, next);
+    return after ? { ok: true, row: after } : fail_('verify_failed');
   } catch (err) {
     return failFrom_(err, 'apiUpdate');
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * Đặt "confirmed" rồi gửi thư xác nhận tới email trong Trang tính.
+ * payload: { id, expectedUpdatedAt, resend? }. Đã gửi rồi thì chỉ gửi lại khi resend === true.
+ * Nội dung và người nhận đều lấy từ Trang tính, không nhận từ trình duyệt.
+ */
+function apiSendConfirmation(payload) {
+  var user = currentUser_();
+  if (!user.allowed) return fail_('forbidden');
+  if (!payload || typeof payload !== 'object' || typeof payload.id !== 'string' || !ID_PATTERN.test(payload.id) ||
+      typeof payload.expectedUpdatedAt !== 'string' || payload.expectedUpdatedAt.length > 40) return fail_('invalid');
+
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(LOCK_WAIT_MS);
+  } catch (_) {
+    return fail_('busy');
+  }
+  try {
+    var book = openBook_();
+    var sheet = openSheet_(book);
+    var rowNumber = findRowNumber_(sheet, payload.id);
+    if (!rowNumber) return fail_('not_found');
+
+    var before = readRow_(sheet, rowNumber);
+    if (before.id !== payload.id) return fail_('not_found');
+    if (before.updatedAt !== payload.expectedUpdatedAt) return { ok: false, error: 'conflict', row: before };
+    if (before.status === 'cancelled') return { ok: false, error: 'cancelled_row', row: before };
+    var email = before.email.trim();
+    if (email.length > 254 || !EMAIL_PATTERN.test(email)) return { ok: false, error: 'no_email', row: before };
+    if (SENT_PATTERN.test(before.contactLog) && payload.resend !== true) return { ok: false, error: 'already_sent', row: before };
+    if (before.contactLog.length + LOG_RESERVE > LOG_CELL_MAX) return fail_('log_full');
+
+    var mail = buildMail_(before, readWorkshops_(book));
+    var current = before;
+    if (before.status !== 'confirmed') {
+      current = writeApp_(sheet, rowNumber, before, applyChanges_(before, { status: 'confirmed' }));
+      if (!current) return fail_('verify_failed');
+    }
+
+    try {
+      MailApp.sendEmail({ to: email, subject: mail.subject, body: mail.body, name: SENDER_NAME });
+    } catch (_) {
+      console.error('apiSendConfirmation: send failed'); // không ghi nội dung lỗi, có thể chứa email
+      return { ok: false, error: 'mail_failed', row: current };
+    }
+
+    // Thư đã đi: từ đây mọi lỗi phải báo là "đã gửi nhưng chưa ghi" để chủ lớp không gửi lại nhầm.
+    try {
+      var after = writeApp_(sheet, rowNumber, current, applyChanges_(current, { logEntry: SENT_MARK + ' đến ' + email }));
+      if (after) return { ok: true, row: after, sentTo: email };
+    } catch (_) {
+      console.error('apiSendConfirmation: log write failed');
+    }
+    return { ok: false, error: 'sent_not_logged', row: current };
+  } catch (err) {
+    return failFrom_(err, 'apiSendConfirmation');
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Ghi I đến M rồi đọc lại. Trả về dòng mới, hoặc null nếu đọc lại không khớp. */
+function writeApp_(sheet, rowNumber, before, next) {
+  var target = sheet.getRange(rowNumber, FIRST_APP_COL, 1, APP_COLS);
+  target.setNumberFormat('@');
+  var values = [next.status, next.note, next.contactLog, next.confirmedAt, next.updatedAt];
+  // setValues vẫn phân tích dấu '=' trong ô có định dạng văn bản.
+  target.setValues([values.map(function (value) {
+    return /^[=']/.test(value) ? "'" + value : value;
+  })]);
+  SpreadsheetApp.flush();
+
+  var after = readRow_(sheet, rowNumber);
+  if (!verifyWrite_(before, after, next, target)) {
+    console.error('write verification failed');
+    return null;
+  }
+  return after;
+}
+
+/** Thư văn bản thuần: tên, workshop, lịch, số tiền. */
+function buildMail_(row, workshops) {
+  var found = workshops.filter(function (w) { return w.code === row.workshop; })[0];
+  var title = (found && found.title) || (row.workshop === 'F2' ? 'Lớp F2' : row.workshop) || 'lớp học';
+  var amount = row.amount || (found && found.price) || '';
+  var oneLine = function (s) { return String(s).replace(/[\u0000-\u001F\u007F]+/g, ' ').trim(); };
+  var lines = [
+    'Chào ' + (oneLine(row.name).slice(0, 100) || 'bạn') + ',',
+    '',
+    'ME.MORI Class xác nhận đăng ký của bạn.',
+    '',
+    'Workshop: ' + oneLine(title),
+    'Lịch học: ' + (oneLine((found && found.schedule) || '') || 'ME.MORI sẽ báo bạn sau')
+  ];
+  if (amount) lines.push('Số tiền: ' + String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' đ');
+  lines.push('', 'Nếu cần hỗ trợ, bạn trả lời thư này nhé.', '', 'ME.MORI Class', 'https://moriclass.com');
+  return { subject: 'Xác nhận đăng ký: ' + oneLine(title), body: lines.join('\n') };
 }
 
 /* ---------- Xác thực ---------- */
@@ -108,10 +206,14 @@ function currentUser_() {
 
 /* ---------- Trang tính ---------- */
 
-function openSheet_() {
+function openBook_() {
   var id = String(PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID') || '').trim();
   if (!id) throw coded_('not_configured');
-  var sheet = SpreadsheetApp.openById(id).getSheetByName(SHEET_NAME);
+  return SpreadsheetApp.openById(id);
+}
+
+function openSheet_(book) {
+  var sheet = book.getSheetByName(SHEET_NAME);
   if (!sheet) throw coded_('no_sheet');
   if (sheet.getLastColumn() < HEADERS.length) throw coded_('schema');
   var header = sheet.getRange(1, 1, 1, HEADERS.length).getValues()[0];
@@ -124,20 +226,28 @@ function openSheet_() {
 function readAllRows_(sheet) {
   var last = sheet.getLastRow();
   if (last < 2) return [];
-  var range = sheet.getRange(2, 1, last - 1, HEADERS.length);
+  var header = readHeader_(sheet);
+  var range = sheet.getRange(2, 1, last - 1, header.length);
   var values = range.getValues();
   var shown = range.getDisplayValues();
   var rows = [];
   for (var i = 0; i < values.length; i++) {
-    var row = toRow_(values[i], shown[i]);
+    var row = toRow_(values[i], shown[i], header);
     if (row.id) rows.push(row);
   }
   return rows;
 }
 
+/** Tiêu đề A đến M, thêm N đến P nếu Trang tính có. */
+function readHeader_(sheet) {
+  var width = Math.max(HEADERS.length, Math.min(sheet.getLastColumn(), HEADERS.length + EXTRA_HEADERS.length));
+  return sheet.getRange(1, 1, 1, width).getValues()[0];
+}
+
 function readRow_(sheet, rowNumber) {
-  var range = sheet.getRange(rowNumber, 1, 1, HEADERS.length);
-  return toRow_(range.getValues()[0], range.getDisplayValues()[0]);
+  var header = readHeader_(sheet);
+  var range = sheet.getRange(rowNumber, 1, 1, header.length);
+  return toRow_(range.getValues()[0], range.getDisplayValues()[0], header);
 }
 
 function findRowNumber_(sheet, id) {
@@ -151,14 +261,53 @@ function findRowNumber_(sheet, id) {
 }
 
 /** Chuẩn hóa mọi ô thành chuỗi. Ô ngày được đổi về ISO +07:00, ô văn bản giữ nguyên (không mất số 0 đầu). */
-function toRow_(values, shown) {
+function toRow_(values, shown, header) {
   var row = {};
-  for (var i = 0; i < HEADERS.length; i++) {
-    var v = values[i];
-    var isDate = Object.prototype.toString.call(v) === '[object Date]';
-    row[HEADERS[i]] = isDate ? formatIso_(v) : String(shown[i] === undefined ? '' : shown[i]);
+  for (var i = 0; i < HEADERS.length; i++) row[HEADERS[i]] = cellText_(values[i], shown[i]);
+  for (var j = 0; j < EXTRA_HEADERS.length; j++) {
+    var col = HEADERS.length + j;
+    var present = header[col] === EXTRA_HEADERS[j]; // thiếu cột hoặc khác tiêu đề: coi như trống
+    var name = EXTRA_HEADERS[j];
+    row[name] = !present ? '' : name === 'amount' ? money_(values[col], shown[col]) : cellText_(values[col], shown[col]);
   }
   return row;
+}
+
+function cellText_(value, shown) {
+  if (Object.prototype.toString.call(value) === '[object Date]') return formatIso_(value);
+  return String(shown === undefined ? '' : shown);
+}
+
+/** Số tiền VND thành chuỗi chữ số; đọc được cả "990.000". Không hiểu được thì để trống. */
+function money_(value, shown) {
+  if (typeof value === 'number') return value > 0 && isFinite(value) ? String(Math.round(value)) : '';
+  var text = String(shown === undefined ? '' : shown).replace(/\s|đ|vnđ|vnd/gi, '');
+  return /^(\d+|\d{1,3}([.,]\d{3})+)$/.test(text) ? text.replace(/[.,]/g, '') : '';
+}
+
+/** Đọc tab Workshop. Thiếu tab, thiếu cột code hoặc lỗi đọc: trả danh sách rỗng, app vẫn chạy. */
+function readWorkshops_(book) {
+  try {
+    var sheet = book.getSheetByName(WORKSHOP_SHEET_NAME);
+    if (!sheet || sheet.getLastRow() < 2) return [];
+    var range = sheet.getRange(1, 1, sheet.getLastRow(), sheet.getLastColumn());
+    var values = range.getValues();
+    var shown = range.getDisplayValues();
+    var col = {};
+    WORKSHOP_HEADERS.forEach(function (h) { col[h] = shown[0].indexOf(h); });
+    if (col.code < 0) return [];
+    var list = [];
+    for (var i = 1; i < values.length; i++) {
+      var text = function (h) { return col[h] < 0 ? '' : String(shown[i][col[h]]).trim(); };
+      var num = function (h) { return col[h] < 0 ? '' : money_(values[i][col[h]], shown[i][col[h]]); };
+      if (!WORKSHOP_CODE_PATTERN.test(text('code'))) continue;
+      list.push({ code: text('code'), title: text('title'), schedule: text('schedule'), price: num('price'), capacity: num('capacity'), open: text('open').toLowerCase() === 'yes' });
+    }
+    return list;
+  } catch (err) {
+    console.error('readWorkshops failed: ' + (err && err.message ? err.message : 'unknown'));
+    return [];
+  }
 }
 
 /* ---------- Thay đổi ---------- */
